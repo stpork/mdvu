@@ -1413,7 +1413,12 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::OpenFileWithFragment(new_path, fragment, generation) => {
                     let mut st = state.lock().unwrap();
                     if !st.accepts_generation(generation) { return; }
-                    let canonical = dunce::canonicalize(&new_path).unwrap_or(new_path);
+                    let automatic = generation.is_some();
+                    let resolved = dunce::canonicalize(&new_path);
+                    if automatic && !resolved.as_ref().is_ok_and(|target| {
+                        st.vault_root.as_ref().is_some_and(|root| target.starts_with(root))
+                    }) { return; }
+                    let canonical = resolved.unwrap_or(new_path);
 
                     if let Some(ref mut w) = watcher {
                         if let Some(ref old_path) = st.current_file {

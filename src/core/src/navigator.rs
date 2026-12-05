@@ -254,9 +254,7 @@ pub fn find_first_markdown(root: &Path) -> Option<PathBuf> {
     let canonical_root = dunce::canonicalize(root).ok()?;
     let is_local_file = |path: &Path| {
         path.is_file()
-            && dunce::canonicalize(path).is_ok_and(|target| {
-                target.starts_with(&canonical_root) && is_supported_document(&target)
-            })
+            && dunce::canonicalize(path).is_ok_and(|target| target.starts_with(&canonical_root))
     };
     for candidate in ["README.md", "readme.md", "Index.md", "index.md"] {
         let p = root.join(candidate);
@@ -720,5 +718,12 @@ mod tests {
         let diagram = folder.join("b.dot");
         fs::write(&diagram, "digraph { C -> D }").unwrap();
         assert_eq!(find_first_markdown(&folder), Some(diagram));
+
+        let note = folder.join("notes");
+        let readme = folder.join("README.md");
+        fs::remove_file(&readme).unwrap();
+        fs::write(&note, "# Local Markdown").unwrap();
+        std::os::unix::fs::symlink(&note, &readme).unwrap();
+        assert_eq!(find_first_markdown(&folder), Some(readme));
     }
 }

@@ -162,7 +162,7 @@ enum VaultScanner {
             if ignoredDirectoryNames.contains(name) { continue }
 
             let resourceValues = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey])
-            if resourceValues?.isPackage == true { continue }
+            if resourceValues?.isPackage == true || resourceValues?.isSymbolicLink == true { continue }
             let isDir: Bool
             if let isDirectory = resourceValues?.isDirectory {
                 isDir = isDirectory
@@ -173,7 +173,6 @@ enum VaultScanner {
             }
 
             if isDir {
-                if resourceValues?.isSymbolicLink == true { continue }
                 dirs.append(VaultItem(url: url, isDirectory: true, parent: parent))
             } else if isSupported(url: url) {
                 files.append(VaultItem(url: url, isDirectory: false, parent: parent))

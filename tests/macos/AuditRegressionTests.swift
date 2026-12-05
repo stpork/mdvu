@@ -80,6 +80,7 @@ struct AuditRegressionTests {
             try "# Note".write(to: subdirectory.appendingPathComponent("a.md"), atomically: true, encoding: .utf8)
         }
         try FileManager.default.createSymbolicLink(at: directory.appendingPathComponent("Loop"), withDestinationURL: directory)
+        try FileManager.default.createSymbolicLink(at: directory.appendingPathComponent("alias.dot"), withDestinationURL: directory.appendingPathComponent("Notes/a.md"))
         #expect(VaultScanner.scanFiles(in: directory).map { $0.path } == [directory.appendingPathComponent("Notes/a.md").path])
         #expect(VaultScanner.scanFiles(in: directory, isCancelled: { true }).isEmpty)
         let root = VaultItem(url: directory, isDirectory: true)
