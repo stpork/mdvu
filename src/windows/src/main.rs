@@ -427,6 +427,13 @@ impl AppState {
     }
 }
 
+fn show_folder_without_document(webview: &WebView, items: &[navigator::VaultItem]) {
+    let items = serde_json::to_string(items).unwrap_or_else(|_| "[]".into());
+    let _ = webview.evaluate_script(&format!(
+        "window.__mdvuUpdateDocument?.({{bodyHtml:'<p>Choose a Markdown or diagram file from the navigator.</p>',toc:[],vaultItems:{items}}});"
+    ));
+}
+
 fn watch_target(watcher: &mut RecommendedWatcher, target: &Path) {
     if let Some(parent) = target.parent() {
         if parent.exists() {
@@ -1344,13 +1351,12 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::FolderReady(generation, root, items, first) => {
                     let mut st = state.lock().unwrap();
                     if !st.apply_folder_scan(generation, &root, items) { return; }
+                    if first.is_none() {
+                        show_folder_without_document(&webview, &st.vault_items);
+                    }
                     drop(st);
                     // Keep the generation through the queued auto-selection too.
                     if let Some(path) = first { let _ = proxy.send_event(UserEvent::OpenFileWithFragment(path, None, Some(generation))); }
-                    else {
-                        let items = serde_json::to_string(&state.lock().unwrap().vault_items).unwrap_or_default();
-                        let _ = webview.evaluate_script(&format!("window.__mdvuUpdateDocument?.({{bodyHtml:'<p>No Markdown files found</p>',toc:[],vaultItems:{items}}});"));
-                    }
                 }
                 UserEvent::TriggerOpenFile => {
                     #[cfg(windows)]
@@ -1417,7 +1423,10 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     let resolved = dunce::canonicalize(&new_path);
                     if automatic && !resolved.as_ref().is_ok_and(|target| {
                         st.vault_root.as_ref().is_some_and(|root| target.starts_with(root))
-                    }) { return; }
+                    }) {
+                        show_folder_without_document(&webview, &st.vault_items);
+                        return;
+                    }
                     let canonical = resolved.unwrap_or(new_path);
 
                     if let Some(ref mut w) = watcher {
