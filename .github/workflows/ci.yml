@@ -41,7 +41,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2.9.2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Run Rust Core Unit Tests
         run: cargo test -p mdvu-core --verbose
@@ -160,7 +160,7 @@ jobs:
           components: llvm-tools-preview, clippy
 
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2.9.2
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Run Rust Workspace Tests
         run: cargo test --workspace --verbose
@@ -303,7 +303,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2.9.2
+      - uses: Swatinem/rust-cache@v2.9.3
       - name: Check Rust formatting and lints
         run: |
           cargo fmt --all -- --check

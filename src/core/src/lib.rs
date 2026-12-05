@@ -228,16 +228,16 @@ mod tests {
     }
 
     #[test]
-    fn test_compressed_lzma_assets_decompress_cleanly() {
-        let mermaid = get_mermaid_js().expect("Mermaid LZMA should decompress");
+    fn test_compressed_brotli_assets_decompress_cleanly() {
+        let mermaid = get_mermaid_js().expect("Mermaid Brotli should decompress");
         assert!(mermaid.contains("mermaid"));
         assert!(mermaid.len() > 5_000_000);
 
-        let plantuml = get_plantuml_js().expect("PlantUML LZMA should decompress");
+        let plantuml = get_plantuml_js().expect("PlantUML Brotli should decompress");
         assert!(plantuml.contains("PlantUML"));
         assert!(plantuml.len() > 4_000_000);
 
-        let katex = get_katex_js().expect("KaTeX LZMA should decompress");
+        let katex = get_katex_js().expect("KaTeX Brotli should decompress");
         assert!(katex.contains("katex"));
         assert!(katex.len() > 200_000);
     }

@@ -11,7 +11,7 @@ graphviz_target: "14.1.1"
 markdown_parser_target: "swiftlang/swift-cmark (cmark-gfm); pin actual commit in run report"
 katex_target: "bundled application version; not specified in product claim"
 math_output_target: "mathml, rendered by native WebKit"
-compression_target: "LZMA; Ultra for diagram bundles; measure actual build artifacts"
+compression_target: "Brotli quality 11 for diagram bundles; measure actual build artifacts"
 katex_compressed_size_claim: "approximately 64 KB; unit and build measurement required"
 fixture_policy: "required-native and required-literal are strict; compatibility probes are separate"
 purpose: "maximum practical functional coverage of Markdown ecosystems and diagram formats without pathological stress"
@@ -4698,7 +4698,7 @@ The added cases are authored regression inputs, not upstream conformance-suite e
 | Inline extensions | All five CriticMarkup operations; `~sub~`, `^sup^`, `^^underline^^`; GitLab TOC | Review accept/reject modes and alternative delimiter families require explicit configuration |
 | Native math | Inline dollars, display dollars and `math` fences; KaTeX-compatible TeX to visible native MathML | MathJax-only packages, a complete TeX compiler, mhchem, auto-numbering and cross-document equation references are not implied |
 | Diagrams | Offline Mermaid, ZenUML and PlantUML routing, each tested independently | The full legacy diagram catalog has unverified grammar/build-specific probes; list individual gaps |
-| Packaging/runtime | Bundled engines, LZMA integrity, lazy loading, bounded scheduling, SHA-256 disk caching, no Java or network dependency | These cannot be proved by a successful screenshot or by the Markdown source alone |
+| Packaging/runtime | Bundled engines, Brotli integrity, lazy loading, bounded scheduling, SHA-256 disk caching, no Java or network dependency | These cannot be proved by a successful screenshot or by the Markdown source alone |
 
 ### 19.2 Test identity and result semantics
 
@@ -6246,7 +6246,7 @@ These procedures are in `runtime-cases.json`; their inputs are shipped in `runti
 | ID | Purpose | Inputs |
 |---|---|---|
 | RT-001 | Actual dependency identity | `runtime/mixed.md` |
-| RT-002 | LZMA packaging and claimed footprint | `runtime/mixed.md` |
+| RT-002 | Brotli packaging and claimed footprint | `runtime/mixed.md` |
 | RT-003 | Cold offline with empty application caches | `runtime/mixed.md` |
 | RT-004 | Plain input loads no heavy renderers | `runtime/plain.md` |
 | RT-005 | Math-only dependency isolation | `runtime/math-only.md` |
@@ -6305,7 +6305,7 @@ Likewise, Mermaid-owned math labels are not a substitute for the KaTeX/MathML Ma
 | Offline, no font downloads | Local math/diagram/asset inputs | Cold-cache RT-003, request trace including failed attempts |
 | Mermaid 11.17.2 / ZenUML 0.2.3 | DIA-001–002, 006, 008–009, original gallery | Actual versions; RT-006/007; individual gallery results |
 | PlantUML Core 1.2026.7 + Viz.js / Graphviz | DIA-003–005, 007–008, original gallery | Actual identities, bridge trace and RT-008/009/021 |
-| LZMA / Ultra / about 64 KB | Same cold renderer inputs | RT-002/024: actual artifacts, bytes, hash and build settings |
+| Brotli / quality 11 / about 63 KB | Same cold renderer inputs | RT-002/024: actual artifacts, bytes, hash and build settings |
 | Independent lazy loading | Engine-only files, literal-only file | RT-004–008/022; per-scope decode/init counters |
 | Frame-budgeted execution | Bounded queue + full fixture | RT-010/019: predeclared budgets, input/frame/queue traces |
 | SHA-256 disk caching | Cache v1/v2 and duplicate instances | RT-011–015/023: key-input audit, process restart and mutation |

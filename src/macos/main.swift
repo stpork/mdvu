@@ -40,7 +40,7 @@ if options.isHeadless {
         baseURL = fileURL
         defaultTitle = fileURL.deletingPathExtension().lastPathComponent
         do {
-            inputContent = try String(contentsOf: fileURL, encoding: .utf8)
+            inputContent = try MarkdownDocument.prepareSource(String(contentsOf: fileURL, encoding: .utf8), for: fileURL)
         } catch {
             fputs("mdvu: error reading file '\(path)': \(error.localizedDescription)\n", stderr)
             exit(EXIT_FAILURE)

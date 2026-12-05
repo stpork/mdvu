@@ -225,9 +225,15 @@ extension SharedRegressionTests {
         ```
 
         ```plantuml
+        ' Preamble before the DOT block.
         @startdot
-        digraph G { A -> B; }
+        digraph G {
+          a [label=<
+            <TABLE><TR><TD>DOT label</TD></TR></TABLE>
+        >];
+        }
         @enddot
+        ' Comment after the DOT block.
         ```
 
         ```zenuml

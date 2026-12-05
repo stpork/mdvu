@@ -205,9 +205,16 @@ impl MarkdownParser {
                         )
                     };
                     Some(Event::Html(html.into()))
-                } else if enable_diagrams && (clean_lang == "plantuml" || clean_lang == "puml") {
+                } else if enable_diagrams
+                    && matches!(clean_lang.as_str(), "plantuml" | "puml" | "dot" | "graphviz")
+                {
                     has_plantuml = true;
-                    let key = compute_diagram_cache_key("plantuml", diagram_theme, trimmed_code);
+                    let source = if matches!(clean_lang.as_str(), "dot" | "graphviz") {
+                        CowStr::from(format!("@startdot\n{trimmed_code}\n@enddot"))
+                    } else {
+                        CowStr::from(trimmed_code)
+                    };
+                    let key = compute_diagram_cache_key("plantuml", diagram_theme, &source);
                     let html = if let Some(svg) = DiagramCache::global().read(&key) {
                         format!(
                             "<figure class=\"diagram diagram-rendered\" data-renderer=\"plantuml\" data-cache-key=\"{key}\">{svg}</figure>"
@@ -215,7 +222,7 @@ impl MarkdownParser {
                     } else {
                         format!(
                             "<figure class=\"diagram diagram-pending\" data-renderer=\"plantuml\" data-cache-key=\"{key}\"><pre>{}</pre><div class=\"diagram-status\">Rendering diagram…</div></figure>",
-                            escape_html(trimmed_code)
+                            escape_html(&source)
                         )
                     };
                     Some(Event::Html(html.into()))

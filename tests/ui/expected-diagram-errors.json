@@ -17,10 +17,6 @@
       "reason": "Unsupported in the bundled PlantUML JavaScript build. Verify error recovery; this is not successful diagram support."
     },
     {
-      "source": "@startchen\nentity Document {\n  ID <<key>>\n  Title\n}\nentity Release {\n  ID <<key>>\n  Version\n}\nrelationship Publishes {\n}\nPublishes -1- Document\nPublishes -N- Release\n@endchen",
-      "reason": "Unsupported in the bundled PlantUML JavaScript build. Verify error recovery; this is not successful diagram support."
-    },
-    {
       "source": "@startfiles\n/README.md\n/docs/architecture.md\n/docs/security.md\n/docs/локализация.md\n/diagrams/mermaid.mmd\n/diagrams/plantuml.puml\n/assets/图标.svg\n/tests/test-complete.md\n@endfiles",
       "reason": "Unsupported in the bundled PlantUML JavaScript build. Verify error recovery; this is not successful diagram support."
     },

@@ -4,7 +4,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-NS = {"w": "http://schemas.microsoft.com/wix/2006/wi"}
+NS = {"w": "http://wixtoolset.org/schemas/v4/wxs"}
 
 
 class InstallerTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class InstallerTests(unittest.TestCase):
     def test_finish_has_an_unconditional_close_event(self):
         events = self.xml.findall('.//w:Publish[@Dialog="ExitDialog"][@Control="Finish"]', NS)
         self.assertTrue(any(e.get("Event") == "EndDialog" and e.get("Value") == "Return"
-                            and e.text.strip() == "1" for e in events))
+                            and e.get("Condition", "1") == "1" for e in events))
 
     def test_shortcut_and_associations_reference_the_installed_file(self):
         shortcut = self.xml.find('.//w:Shortcut[@Id="ApplicationStartMenuShortcut"]', NS)
@@ -27,9 +27,10 @@ class InstallerTests(unittest.TestCase):
 
     def test_associations_match_supported_markdown_inputs(self):
         keys = self.xml.findall('.//w:RegistryKey[@Root="HKMU"]', NS)
-        extensions = {key.get("Key").split("\\")[-1] for key in keys
+        extensions = {key.get("Key").split("\\")[2] for key in keys
                       if key.get("Key", "").startswith("Software\\Classes\\.")}
-        self.assertEqual(extensions, {".md", ".markdown", ".mdown", ".mkd"})
+        self.assertEqual(extensions, {".md", ".markdown", ".mdown", ".mkd", ".mmd", ".mermaid", ".puml", ".plantuml",
+                                     ".pu", ".iuml", ".wsd", ".zenuml", ".dot", ".gv"})
 
     def test_scope_updates_directory_resolution(self):
         # SetDirectory is WiX's before-CostFinalize assignment. A type-51 property

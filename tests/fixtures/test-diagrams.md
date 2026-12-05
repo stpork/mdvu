@@ -1,8 +1,8 @@
 # Supported diagram catalogue
 
-73 diagram grammar/view examples, verified in native MDVu on 2026-10-18. One example per engine and distinct grammar or library view. Mermaid and PlantUML are separate source languages. Aliases, repeated feature probes, utility commands and unsupported cases are excluded. Stable case IDs retain gaps for traceability.
+A catalogue of offline diagram types and layout variants. Stable case IDs keep earlier comparisons reproducible. The first 73 examples form the historical cross-app comparison.
 
-Mermaid 12.2.0 · ZenUML plugin 1.0.1 · PlantUML Core 1.2026.9 · C4-PlantUML 2.14.0 · ArchiMate 3.2.2.
+Mermaid 12.4.1 · ZenUML plugin 1.0.1 · PlantUML Core 1.2026.10 · C4-PlantUML 2.14.0 · ArchiMate 3.2.2.
 
 ## D001 — Mermaid / flowchart
 
@@ -1147,6 +1147,43 @@ packetdiag {
 @endpacketdiag
 ```
 
+## D092 — Mermaid / ELK compound graph
+
+```mermaid
+---
+config:
+  layout: elk
+  elk:
+    mergeEdges: true
+---
+flowchart LR
+  subgraph Reader[Native reader]
+    Open[Open file] --> Parse[Parse Markdown]
+  end
+  subgraph Worker[Offline renderer]
+    Queue[Queue] --> SVG[SVG output]
+  end
+  Parse --> Queue
+  SVG --> Open
+```
+
+## D093 — ZenUML / nested calls and fragments
+
+```zenuml
+@Actor User
+User -> Viewer.open() {
+  Parser.parse()
+  if (hasDiagrams) {
+    loop (eachDiagram) {
+      Worker.render() {
+        Engine.layout()
+      }
+    }
+  }
+  return document
+}
+```
+
 ## D100 — PlantUML / C4-PlantUML / Context
 
 ```plantuml
@@ -1244,3 +1281,63 @@ Rel_Assignment(device, runtime)
 @enduml
 ```
 
+## D111 — PlantUML / Chen entity-relationship diagram
+
+```plantuml
+@startchen
+entity Document {
+  ID <<key>>
+  Title
+}
+entity Release {
+  ID <<key>>
+  Version
+}
+relationship Publishes {
+}
+Publishes -1- Document
+Publishes -N- Release
+@endchen
+```
+
+
+## D112 — PlantUML / Creole formatted text
+
+```plantuml
+@startcreole
+**Release notes**
+* //Install// the viewer
+* Open a **Markdown** document
+@endcreole
+```
+
+## D113 — Mermaid / runtime information
+
+```mermaid
+info showInfo
+```
+
+
+## D114 — PlantUML / offline theme
+
+```plantuml
+@startuml
+!theme blueprint
+participant Reader
+participant Viewer
+Reader -> Viewer: Open document
+Viewer --> Reader: Show preview
+@enduml
+```
+
+## D115 — Graphviz / undirected graph
+
+```dot
+graph routes {
+  layout=neato
+  node [shape=ellipse]
+  Helsinki -- Turku
+  Helsinki -- Tampere
+  Turku -- Tampere
+}
+```
