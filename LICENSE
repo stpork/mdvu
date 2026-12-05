@@ -43,7 +43,7 @@ This project incorporates or bundles components from the following open-source s
 
 #### 4. PlantUML Core & Viz.js (Graphviz)
 - **Repositories**: https://github.com/plantuml/plantuml, https://github.com/mdaines/viz.js
-- **License**: PlantUML Core 1.2026.9: MIT; Viz.js: MIT; bundled Graphviz/Expat retain their upstream licenses.
+- **License**: PlantUML Core 1.2026.10: MIT; Viz.js: MIT; bundled Graphviz/Expat retain their upstream licenses.
 - **Copyright**: (c) PlantUML Team; (c) Michael Daines and Graphviz Contributors.
 - **Included standard libraries**: C4-PlantUML 2.14.0 (MIT), https://github.com/plantuml-stdlib/C4-PlantUML; ArchiMate-PlantUML 3.2.2 (MIT), https://github.com/plantuml-stdlib/Archimate-PlantUML. Upstream library metadata and source are preserved in the embedded bundle.
 

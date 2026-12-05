@@ -2,7 +2,7 @@
 
 73 diagram grammar/view examples, verified in native MDVu on 2026-10-18. One example per engine and distinct grammar or library view. Mermaid and PlantUML are separate source languages. Aliases, repeated feature probes, utility commands and unsupported cases are excluded. Stable case IDs retain gaps for traceability.
 
-Mermaid 12.2.0 · ZenUML plugin 1.0.1 · PlantUML Core 1.2026.9 · C4-PlantUML 2.14.0 · ArchiMate 3.2.2.
+Mermaid 12.4.1 · ZenUML plugin 1.0.1 · PlantUML Core 1.2026.10 · C4-PlantUML 2.14.0 · ArchiMate 3.2.2.
 
 ## D001 — Mermaid / flowchart
 

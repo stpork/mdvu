@@ -30,12 +30,13 @@ class RendererAssetsTests(unittest.TestCase):
             self.assertEqual(lock['node_modules/' + name]['version'], version)
         # These major-version overrides must reach every transitive copy, not just
         # the root package used to populate the manifest.
+        overrides = json.loads((ROOT / 'scripts/runtime-assets/package.json').read_text())['overrides']
         for path, package in lock.items():
             name = path.split('node_modules/')[-1]
             if name in {'@zenuml/core', 'elkjs', 'katex'}:
                 self.assertEqual(package['version'], packages[name], path)
-            if name == 'marked':
-                self.assertEqual(package['version'], '18.1.2', path)
+            if name in {'marked', 'dompurify'}:
+                self.assertEqual(package['version'], overrides[name], path)
         for name, expected in manifest['assets'].items():
             with self.subTest(asset=name):
                 compressed = (ROOT / 'assets' / (name + '.lzma')).read_bytes()

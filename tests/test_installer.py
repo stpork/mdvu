@@ -4,7 +4,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-NS = {"w": "http://schemas.microsoft.com/wix/2006/wi"}
+NS = {"w": "http://wixtoolset.org/schemas/v4/wxs"}
 
 
 class InstallerTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class InstallerTests(unittest.TestCase):
     def test_finish_has_an_unconditional_close_event(self):
         events = self.xml.findall('.//w:Publish[@Dialog="ExitDialog"][@Control="Finish"]', NS)
         self.assertTrue(any(e.get("Event") == "EndDialog" and e.get("Value") == "Return"
-                            and e.text.strip() == "1" for e in events))
+                            and e.get("Condition", "1") == "1" for e in events))
 
     def test_shortcut_and_associations_reference_the_installed_file(self):
         shortcut = self.xml.find('.//w:Shortcut[@Id="ApplicationStartMenuShortcut"]', NS)

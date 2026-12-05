@@ -563,7 +563,6 @@ pub fn attach_web_message_handler(
     handler: impl Fn(&str) + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use webview2_com::{take_pwstr, WebMessageReceivedEventHandler};
-    use windows::core::PWSTR;
     use wry::WebViewExtWindows;
     let expected = url::Url::parse(shell_url)?;
     unsafe {
@@ -572,7 +571,7 @@ pub fn attach_web_message_handler(
         webview.add_WebMessageReceived(
             &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
-                let mut source = PWSTR::null();
+                let mut source = Default::default();
                 args.Source(&mut source)?;
                 let source = take_pwstr(source);
                 let Ok(mut source) = url::Url::parse(&source) else {
@@ -582,7 +581,7 @@ pub fn attach_web_message_handler(
                 if source != expected {
                     return Ok(());
                 }
-                let mut message = PWSTR::null();
+                let mut message = Default::default();
                 args.TryGetWebMessageAsString(&mut message)?;
                 handler(&take_pwstr(message));
                 Ok(())

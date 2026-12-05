@@ -2,38 +2,38 @@
   "compression": "LZMA1 / .lzma, preset 9 extreme (64 MiB dictionary)",
   "packages": {
     "@mermaid-js/mermaid-zenuml": "1.0.1",
-    "@plantuml/core": "1.2026.9",
+    "@plantuml/core": "1.2026.10",
     "@viz-js/viz": "3.31.0",
-    "@zenuml/core": "4.12.1",
-    "elkjs": "0.12.1",
+    "@zenuml/core": "4.15.2",
+    "elkjs": "0.12.2",
     "esbuild": "0.28.2",
     "katex": "0.19.1",
-    "mermaid": "12.2.0"
+    "mermaid": "12.4.1"
   },
   "stdlib": {
     "c4": {
       "version": "2.14.0",
       "license": "MIT",
-      "url": "https://raw.githubusercontent.com/plantuml/plantuml/v1.2026.9/src/main/teavm/stdlib/c4.min.js",
-      "sha256": "6074a5b15fcd6dade1f0f1bd4426f2da7ff9006fb8ac762502df7351f4260b7c"
+      "url": "https://raw.githubusercontent.com/plantuml/plantuml/v1.2026.10/src/main/teavm/stdlib/c4.min.js",
+      "sha256": "455ba941efb5b1bed8de33dd2f55db53c7be0de7f86aabe04bcbc3d1024051e7"
     },
     "archimate": {
       "version": "3.2.2",
       "license": "MIT",
-      "url": "https://raw.githubusercontent.com/plantuml/plantuml/v1.2026.9/src/main/teavm/stdlib/archimate.min.js",
-      "sha256": "5a06d2cc43cecff2b720cd6cbc08d60a6259211316f779c9f666c8c5988dfd85"
+      "url": "https://raw.githubusercontent.com/plantuml/plantuml/v1.2026.10/src/main/teavm/stdlib/archimate.min.js",
+      "sha256": "71474d49e5c0cbfa47d5f41c3fc7656f6715acb431678957d8e84e20564a1256"
     }
   },
   "assets": {
     "mermaid": {
-      "sourceBytes": 7040963,
-      "compressedBytes": 1354515,
-      "sha256": "8dc38642cacde30cc1c8f5e854e5e6cfc3b83ba9e0ce73b6ed8a99bfa86e974c"
+      "sourceBytes": 7389707,
+      "compressedBytes": 1455042,
+      "sha256": "d7548db09ba2128e1943743da530ddb8aba982eb6adee055a9fb301e03dd7ecb"
     },
     "plantuml": {
-      "sourceBytes": 4958867,
-      "compressedBytes": 1282213,
-      "sha256": "b5e3092a53b1a29b2572f58f46f64be10e43e6d0472e6617561372c3458137aa"
+      "sourceBytes": 4859879,
+      "compressedBytes": 1227283,
+      "sha256": "53f3c45f67e726a820afcd7734654523bb488e46c349103dd522f0d9bc138fdd"
     },
     "katex": {
       "sourceBytes": 273081,
