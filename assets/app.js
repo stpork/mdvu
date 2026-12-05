@@ -182,9 +182,9 @@ layoutObserver?.observe(host);diagramVisibilityObserver?.observe(node);diagramRe
 };
 const diagramQueue=[];let isProcessingQueue=false,lastReadingInput=-Infinity;
 ['wheel','touchmove','keydown'].forEach(type=>window.addEventListener(type,event=>{if(event.isTrusted)lastReadingInput=performance.now()},{passive:true}));
-const cleanDiagramSource=s=>{
-let res=s.replace(/^[ \t]*>[ \t]?/gm,'').trim();
-if(/^\s*requirementDiagram/m.test(res)){
+const cleanDiagramSource=(s,renderer)=>{
+let res=s.trim();
+if(renderer==='mermaid'&&/^\s*requirementDiagram\b/m.test(res)){
 res=res
 .replace(/^(\s*id:\s*)([^"\s\n\r][^\n\r]*)$/gm,(m,p1,p2)=>`${p1}"${p2.trim()}"`)
 .replace(/^(\s*text:\s*)([^"\s\n\r][^\n\r]*)$/gm,(m,p1,p2)=>`${p1}"${p2.trim()}"`)
@@ -212,7 +212,7 @@ if(!node.isConnected||!node.classList.contains('diagram-pending')||node.__mdvuRe
 node.__mdvuRendering=true;
 const pre=node.querySelector('pre');
 if(!pre){node.classList.remove('diagram-pending');delete node.__mdvuRendering;return}
-const renderer=node.dataset.renderer,rawSource=pre.textContent,source=cleanDiagramSource(rawSource),key=node.dataset.cacheKey;
+const renderer=node.dataset.renderer,rawSource=pre.textContent,source=cleanDiagramSource(rawSource,renderer),key=node.dataset.cacheKey;
 try{
 const selected=document.documentElement.dataset.theme;
 const isDark=selected==='dark'||(selected==='system'&&matchMedia('(prefers-color-scheme:dark)').matches);
@@ -224,10 +224,7 @@ await ensureMermaidInit();
 svg=(await mermaid.render(`mdvu-diagram-${++renderSeq}`,source)).svg;
 }else if(renderer==='plantuml'){
 if(typeof PlantUML==='undefined'||!PlantUML.renderToString){delete node.__mdvuRendering;node.__mdvuQueued=false;return}
-const lines=source.trim().split(/\r?\n/);
-if(!lines.some(l=>/^\s*@start/i.test(l))){lines.unshift('@startuml');lines.push('@enduml')}
-if(isDark&&!/^\s*@startdot\b/i.test(lines[0])&&!lines.some(l=>/^\s*skinparam\s+backgroundColor/i.test(l)))lines.splice(1,0,'skinparam backgroundColor transparent');
-svg=await new Promise((resolve,reject)=>PlantUML.renderToString(lines,value=>value?resolve(value):reject(new Error('PlantUML returned empty output')),error=>reject(new Error(error)),{dark:isDark}));
+svg=await new Promise((resolve,reject)=>PlantUML.renderToString(source.split(/\r?\n/),value=>value?resolve(value):reject(new Error('PlantUML returned empty output')),error=>reject(new Error(error)),{dark:isDark}));
 window.__mdvuValidateDiagramSVG('plantuml',svg);
 }
 if(!node.isConnected)return;

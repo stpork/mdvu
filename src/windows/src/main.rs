@@ -39,7 +39,7 @@ use wry::WebViewBuilder;
     long_about = None
 )]
 struct Args {
-    /// Input Markdown file or directory path (reads from stdin if omitted with -o/--stdout or "-")
+    /// Input Markdown file, diagram file or folder (reads Markdown from stdin with "-" or no path in export mode)
     #[arg(value_name = "PATH")]
     input: Option<PathBuf>,
 
@@ -71,11 +71,11 @@ struct Args {
     #[arg(long)]
     full_width: bool,
 
-    /// Disable Mermaid and PlantUML diagram rendering
+    /// Show diagram source for Mermaid, ZenUML, PlantUML and Graphviz
     #[arg(long)]
     no_mermaid: bool,
 
-    /// Embed required offline diagram & math engines (KaTeX, Mermaid, PlantUML) into the HTML
+    /// Embed the offline diagram and math engines needed by the exported HTML
     #[arg(short, long)]
     standalone: bool,
 
@@ -463,20 +463,18 @@ fn read_document(
     theme: &str,
     diagrams: bool,
 ) -> (String, Option<String>, RenderedDocument, MarkdownDialect) {
-    let source = fs::read_to_string(path).unwrap_or_else(|e| {
-        format!(
+    let read_result = fs::read_to_string(path);
+    let source = match &read_result {
+        Ok(source) => navigator::prepare_document_source(path, source),
+        Err(e) => format!(
             "# Error Opening Document\n\nFailed to read `{}`: {e}",
             path.display()
         )
-    });
+        .into(),
+    };
     let base_url = get_base_url_for_file(path);
-    let (doc, effective_dialect) = render_markdown_body(
-        &navigator::prepare_document_source(path, &source),
-        dialect,
-        explicit,
-        theme,
-        diagrams,
-    );
+    let (doc, effective_dialect) =
+        render_markdown_body(&source, dialect, explicit, theme, diagrams);
     let title = doc
         .title
         .clone()
@@ -1822,6 +1820,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use mdvu_core::{TocEntry, VaultItem};
+
+    #[test]
+    fn unreadable_diagram_displays_the_file_error() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("Cargo.toml")
+            .join("missing.puml");
+        let (_, _, doc, _) = read_document(&path, MarkdownDialect::Generic, false, "light", true);
+        assert_eq!(doc.title.as_deref(), Some("Error Opening Document"));
+        assert!(!doc.has_plantuml);
+    }
 
     fn folder_state() -> AppState {
         AppState {

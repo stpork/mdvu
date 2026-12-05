@@ -69,13 +69,13 @@ struct CLIOptions {
     Ultra-fast native Markdown viewer & headless renderer.
 
     Arguments:
-      [FILE]                   Markdown file path (reads from stdin if omitted with -o/--stdout or "-")
+      [FILE]                   Markdown file, diagram file or folder (reads Markdown from stdin with "-" or no path in export mode)
 
     Headless / Export Options:
       -o, --output <OUTPUT>    Render to HTML file instead of opening GUI
           --stdout             Render HTML to stdout instead of opening GUI
           --toc                Output Table of Contents (JSON) to stdout and exit
-      -s, --standalone         Embed offline diagram & math engines (KaTeX, Mermaid, PlantUML)
+      -s, --standalone         Embed the offline diagram and math engines needed by the exported HTML
           --title <TITLE>      Override document title
 
     Display & Dialect Options:
@@ -83,7 +83,7 @@ struct CLIOptions {
       -t, --theme <THEME>      system, light, dark [default: system]
           --full-width         Enable full-width article view
           --navigator          Open with directory navigator sidebar
-          --no-mermaid         Disable Mermaid/ZenUML and PlantUML diagrams
+          --no-mermaid         Show diagram source for Mermaid, ZenUML, PlantUML and Graphviz
 
     Diagnostic Options:
           --benchmark          Run Markdown parsing benchmarks
