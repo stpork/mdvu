@@ -11,7 +11,9 @@ struct AuditRegressionTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let first = directory.appendingPathComponent("a.md")
         let second = nested.appendingPathComponent("b.markdown")
+        let diagram = directory.appendingPathComponent("0.dot")
         for url in [first, second] { try "# Heading".write(to: url, atomically: true, encoding: .utf8) }
+        try "digraph { A -> B }".write(to: diagram, atomically: true, encoding: .utf8)
         let nav = VaultNavigatorView()
         let outlines = nav.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSOutlineView }
         let outline = try #require(outlines.first)
@@ -21,7 +23,7 @@ struct AuditRegressionTests {
         nav.openDirectory(directory) { initial = $0 }
         for _ in 0..<200 where initial == nil { try await Task.sleep(nanoseconds: 10_000_000) }
         #expect(initial == first)
-        #expect(outline.numberOfRows == 2)
+        #expect(outline.numberOfRows == 3)
         nav.setRoot(documentURL: second)
         #expect(nav.rootItem?.url.path == directory.path)
         #expect((outline.item(atRow: outline.selectedRow) as? VaultItem)?.url == second)
@@ -32,11 +34,12 @@ struct AuditRegressionTests {
         #expect((outline.item(atRow: outline.selectedRow) as? VaultItem)?.url == second)
         weak var oldTreeChild = nav.rootItem?.children?.first
         nav.setMode(.list)
-        for _ in 0..<200 where outline.numberOfRows != 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        for _ in 0..<200 where outline.numberOfRows != 3 { try await Task.sleep(nanoseconds: 10_000_000) }
         #expect((outline.item(atRow: outline.selectedRow) as? VaultItem)?.url == second)
         #expect(oldTreeChild == nil)
         #expect(opened.isEmpty) // Changing presentation must not reopen the document.
-        outline.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        let firstRow = try #require((0..<outline.numberOfRows).first { (outline.item(atRow: $0) as? VaultItem)?.url == first })
+        outline.selectRowIndexes(IndexSet(integer: firstRow), byExtendingSelection: false)
         #expect(opened == [first])
     }
 
@@ -45,8 +48,8 @@ struct AuditRegressionTests {
         let other = directory.appendingPathComponent("Other")
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let note = other.appendingPathComponent("only.md")
-        try "# Only".write(to: note, atomically: true, encoding: .utf8)
+        let note = other.appendingPathComponent("only.dot")
+        try "digraph { A -> B }".write(to: note, atomically: true, encoding: .utf8)
         var nav: VaultNavigatorView? = VaultNavigatorView()
         var obsolete = false
         var selected: URL?

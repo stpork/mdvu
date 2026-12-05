@@ -264,9 +264,11 @@ pub fn find_first_markdown(root: &Path) -> Option<PathBuf> {
             .filter(|p| p.is_file() && is_supported_document(p))
             .collect();
         files.sort();
-        if let Some(first) = files.into_iter().next() {
-            return Some(first);
-        }
+        return files
+            .iter()
+            .find(|path| is_markdown_file(path))
+            .or_else(|| files.first())
+            .cloned();
     }
     None
 }
@@ -682,6 +684,12 @@ mod tests {
 
         let first = find_first_markdown(&temp);
         assert_eq!(first, Some(temp.join("root.md")));
+
+        let diagram = temp.join("a.dot");
+        fs::write(&diagram, "digraph { A -> B }").unwrap();
+        assert_eq!(find_first_markdown(&temp), Some(temp.join("root.md")));
+        fs::remove_file(temp.join("root.md")).unwrap();
+        assert_eq!(find_first_markdown(&temp), Some(diagram));
 
         let base_url = get_base_url_for_file(&temp.join("root.md")).unwrap();
         assert!(base_url.starts_with("file://"));

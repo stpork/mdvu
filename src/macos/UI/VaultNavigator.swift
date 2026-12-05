@@ -366,7 +366,7 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
                     self.reloadOutline()
                     if let selectedURL = self.selectedURL { self.selectDocument(url: selectedURL) }
                 }
-                firstFile?(files.first)
+                firstFile?(files.first(where: MarkdownDocument.isMarkdown) ?? files.first)
             }
         }
         scanOperation = operation

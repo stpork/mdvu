@@ -80,11 +80,12 @@ Write-Host "==> Building Windows MSI installer: $MsiPath" -ForegroundColor Cyan
 
 # Extract the pinned x64 CLI and its matching UI extension into the build cache.
 # Administrative extraction does not install WiX or require a global .NET tool.
-$WixRoot = Join-Path (Resolve-Path target) 'wix-7.0.1'
+$WixCache = (New-Item -ItemType Directory -Force -Path 'target').FullName
+$WixRoot = Join-Path $WixCache 'wix-7.0.1'
 $WixExe = Join-Path $WixRoot 'PFiles64\WiX Toolset v7.0\bin\wix.exe'
 $WixUI = Join-Path $WixRoot 'CFiles64\WixToolset\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll'
 if (-not ((Test-Path $WixExe) -and (Test-Path $WixUI))) {
-    $WixMsi = Join-Path (Resolve-Path target) 'wix-cli-7.0.1-x64.msi'
+    $WixMsi = Join-Path $WixCache 'wix-cli-7.0.1-x64.msi'
     Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/wixtoolset/wix/releases/download/v7.0.1/wix-cli-x64.msi' -OutFile $WixMsi
     if ((Get-FileHash $WixMsi -Algorithm SHA256).Hash -ne '93673c89ab33b1fd3f07ad5e609b7cae694bd716b2914259b61a41c02303b64c') {
         throw 'WiX CLI download failed its SHA-256 integrity check'

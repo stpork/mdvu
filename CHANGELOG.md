@@ -4,7 +4,7 @@ All notable changes to **mdvu** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.0] - Unreleased
+## [0.6.0] - 2026-12-05
 
 ### Added
 
@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Preserve multiline HTML-like labels in DOT and render PlantUML DOT blocks with comments around the directive. Report unavailable standalone PlantUML math and LaTeX typesetting as an error.
 - Keep Windows file-read errors visible when a standalone diagram cannot be opened.
+- Preserve Markdown priority when opening folders that also contain diagram sources. Build the Windows MSI when Cargo writes its artifacts outside the checkout.
 
 ## [0.5.3] - 2026-10-30
 
