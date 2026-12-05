@@ -427,7 +427,7 @@ impl AppState {
     }
 }
 
-fn show_folder_without_document(webview: &WebView, items: &[navigator::VaultItem]) {
+fn show_folder_without_document(webview: &wry::WebView, items: &[navigator::VaultItem]) {
     let items = serde_json::to_string(items).unwrap_or_else(|_| "[]".into());
     let _ = webview.evaluate_script(&format!(
         "window.__mdvuUpdateDocument?.({{bodyHtml:'<p>Choose a Markdown or diagram file from the navigator.</p>',toc:[],vaultItems:{items}}});"
