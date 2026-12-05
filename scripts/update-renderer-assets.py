@@ -33,7 +33,7 @@ entry.write_text("import mermaid from 'mermaid';\nimport zenuml from '@mermaid-j
                  "globalThis.mermaid=mermaid;globalThis['mermaid-zenuml']=zenuml;\n")
 mermaid = bundle(entry, BUILD / 'mermaid.js')
 entry = BUILD / 'plantuml-entry.mjs'
-entry.write_text("import * as Viz from '@viz-js/viz';\nimport * as PlantUML from '@plantuml/core';\n"
+entry.write_text("import * as Viz from '@viz-js/viz';\nimport * as PlantUML from '@plantuml/core';\nimport './node_modules/@plantuml/core/themes.js';\n"
                  + ''.join(f"import './{name}.min.js';\n" for name in stdlib)
                  + "import '../../assets/diagram-output.js';\n"
                  + "import {createPlantUMLRenderer} from '../../assets/plantuml-adapter.mjs';\n"

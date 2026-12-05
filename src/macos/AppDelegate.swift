@@ -44,11 +44,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func openPanel(_ sender: Any?) {
         let panel = NSOpenPanel()
-        panel.title = "Open Markdown File or Folder"
+        panel.title = "Open Markdown, Diagram or Folder"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.folder] + MarkdownDocument.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = [.folder] + MarkdownDocument.supportedDocumentExtensions.compactMap { UTType(filenameExtension: $0) } + [UTType(importedAs: "com.mdvu.diagram-source")]
         if panel.runModal() == .OK { panel.urls.forEach { open($0, options: .default) } }
         else if windows.isEmpty { NSApp.terminate(nil) }
     }

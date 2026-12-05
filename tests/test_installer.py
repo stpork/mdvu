@@ -27,9 +27,10 @@ class InstallerTests(unittest.TestCase):
 
     def test_associations_match_supported_markdown_inputs(self):
         keys = self.xml.findall('.//w:RegistryKey[@Root="HKMU"]', NS)
-        extensions = {key.get("Key").split("\\")[-1] for key in keys
+        extensions = {key.get("Key").split("\\")[2] for key in keys
                       if key.get("Key", "").startswith("Software\\Classes\\.")}
-        self.assertEqual(extensions, {".md", ".markdown", ".mdown", ".mkd"})
+        self.assertEqual(extensions, {".md", ".markdown", ".mdown", ".mkd", ".mmd", ".mermaid", ".puml", ".plantuml",
+                                     ".pu", ".iuml", ".wsd", ".zenuml", ".dot", ".gv"})
 
     def test_scope_updates_directory_resolution(self):
         # SetDirectory is WiX's before-CostFinalize assignment. A type-51 property

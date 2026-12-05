@@ -326,16 +326,18 @@ mdvu --snapshot output.png README.md
   * **Non-UML Families**: JSON/YAML data tree visualizers, Salt UI wireframes, Archimate enterprise models, MindMaps, Work Breakdown Structures (WBS), Gantt schedules, and Network (`nwdiag`) diagrams.
   * **Dark Mode & Transparency**: Automatically adapts to document theme with transparent SVG backgrounds.
   * **Included libraries**: C4-PlantUML 2.14.0 and ArchiMate 3.2.2 render offline through `!include <C4/C4_Context>`, `<C4/C4_Container>`, `<archimate/Archimate>` and their library files.
-  * **DOT**: `@startdot` blocks use the same bundled Graphviz/Viz.js instance as PlantUML, with no additional engine or Java requirement.
+  * **DOT**: `dot` and `graphviz` fences and `@startdot` blocks use the same bundled Graphviz/Viz.js instance as PlantUML, with no additional engine or Java requirement.
   * **Chen ER**: Entity-relationship diagrams using Chen notation render offline.
-  * **Runtime limits**: Ditaa, standalone AsciiMath/LaTeX, chronology, files, board, wire, flow, HCL, BPM and git are unavailable in the JavaScript port. The viewer reports unsupported diagrams and rendering errors.
+  * **Creole and themes**: `@startcreole` and the built-in `!theme` definitions work offline.
+  * **Runtime limits**: Ditaa, standalone AsciiMath/LaTeX, chronology, files, board, wire, flow, HCL, BPM, git and Sudoku are unavailable in the JavaScript port. The viewer reports unsupported diagrams and rendering errors.
+* **Diagram source files**: Open or drop Mermaid (`.mmd`, `.mermaid`), PlantUML (`.puml`, `.plantuml`, `.pu`, `.iuml`, `.wsd`), ZenUML (`.zenuml`) and Graphviz DOT (`.dot`, `.gv`) files. PlantUML include fragments require a complete diagram to render.
 * **Isolated Diagram Execution**:
   * Native builds generate diagrams in a separate renderer and attach SVGs near the reading viewport. The renderer is released after inactivity; a bounded queue and cache limit retained work.
 * **On-Demand Lazy Decompression**:
   * Documents without diagrams do not load the diagram engines; their Brotli archives remain compressed.
   * macOS release bundles store compressed runtimes once in `Contents/Resources`, shared by both CPU architectures. Windows embeds them in the executable.
   * Documents with only Mermaid diagrams decompress only `mermaid.br` (1.39 MiB).
-  * Documents with only PlantUML diagrams decompress only `plantuml.br` (1.17 MiB, including C4 and ArchiMate).
+  * Documents with only PlantUML diagrams decompress only `plantuml.br` (1.18 MiB, including themes, C4 and ArchiMate).
 * **Runtime-aware SVG Disk Cache**:
   * SVGs are cached to `~/Library/Caches/mdvu/diagrams` on macOS and `%LOCALAPPDATA%\mdvu\Caches\diagrams` on Windows; `MDVU_CACHE_DIR` overrides the directory. Keys cover renderer, source, theme, app version and the locked runtime manifest.
   * Renders once; subsequent loads reuse cached SVG and bypass diagram generation.

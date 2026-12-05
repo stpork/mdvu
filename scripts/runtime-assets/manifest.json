@@ -31,9 +31,9 @@
       "sha256": "dcdcc4ff41ae7896a8080f6f8d5d69daed152276891bd5ccac51b8921dd73b3a"
     },
     "plantuml": {
-      "sourceBytes": 4860016,
-      "compressedBytes": 1223055,
-      "sha256": "d6fa11355129e90dbfdba7cf63659a13f2f9766d279172c8736f28b4ea953545"
+      "sourceBytes": 5160993,
+      "compressedBytes": 1238249,
+      "sha256": "a8fb340a1495e25182e1c92fd859b562f49fd745951a6fac0a43f77632a41977"
     },
     "katex": {
       "sourceBytes": 273081,

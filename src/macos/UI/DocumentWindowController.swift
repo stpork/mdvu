@@ -720,7 +720,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         let fragment = components?.fragment?.removingPercentEncoding
         components?.fragment = nil
         let documentURL = (components?.url ?? url).standardizedFileURL
-        guard MarkdownDocument.isMarkdown(url: documentURL) else { return }
+        guard MarkdownDocument.isSupported(url: documentURL) else { return }
         let changedDocument = documentURL.path != currentURL?.path
         pendingFragment = fragment
         currentURL = documentURL; window?.representedURL = documentURL; window?.title = documentURL.lastPathComponent
@@ -799,7 +799,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             do {
                 let data = try Data(contentsOf: url, options: .mappedIfSafe)
                 guard !operation.isCancelled else { return }
-                let source = String(decoding: data, as: UTF8.self)
+                let source = MarkdownDocument.prepareSource(String(decoding: data, as: UTF8.self), for: url)
                 let pipeline: MarkdownPipeline = {
                     if let userDialect {
                         return MarkdownPipeline(dialect: userDialect, mermaid: options.mermaid, isDialectExplicit: true)
@@ -1230,7 +1230,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         if let currentURL, let fragment = MarkdownLinkRouting.internalFragment(in: url, currentDocument: currentURL) {
             scrollToFragment(fragment, updateHistory: true); decisionHandler(.cancel); return
         }
-        if url.isFileURL, MarkdownDocument.isMarkdown(url: url) {
+        if url.isFileURL, MarkdownDocument.isSupported(url: url) {
             openDocument(url); decisionHandler(.cancel)
             return
         }
@@ -1651,11 +1651,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     @objc func openFileDialog(_ sender: Any? = nil) {
         guard let window, window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
-        panel.title = "Open Markdown File or Folder"
+        panel.title = "Open Markdown, Diagram or Folder"
         panel.prompt = "Open"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
-        panel.allowedContentTypes = [.folder] + MarkdownDocument.supportedExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = [.folder] + MarkdownDocument.supportedDocumentExtensions.compactMap { UTType(filenameExtension: $0) } + [UTType(importedAs: "com.mdvu.diagram-source")]
         panel.directoryURL = currentURL?.deletingLastPathComponent()
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
@@ -1669,7 +1669,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         guard FileManager.default.fileExists(atPath: standardized.path, isDirectory: &isDirectory) else { return }
         if isDirectory.boolValue {
             loadDirectory(standardized)
-        } else if MarkdownDocument.isMarkdown(url: standardized) {
+        } else if MarkdownDocument.isSupported(url: standardized) {
             openDocument(standardized)
         }
     }

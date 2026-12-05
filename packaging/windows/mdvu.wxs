@@ -85,6 +85,46 @@
                     <RegistryKey Key="OpenWithList\mdvu.exe" />
                 </RegistryKey>
 
+                <RegistryKey Root="HKMU" Key="Software\Classes\.mmd\OpenWithProgids">
+                    <RegistryValue Name="MDVu.MarkdownDocument" Type="string" Value="" />
+                </RegistryKey>
+
+                <RegistryKey Root="HKMU" Key="Software\Classes\.mermaid\OpenWithProgids">
+                    <RegistryValue Name="MDVu.MarkdownDocument" Type="string" Value="" />
+                </RegistryKey>
+
+                <RegistryKey Root="HKMU" Key="Software\Classes\.puml\OpenWithProgids">
+                    <RegistryValue Name="MDVu.MarkdownDocument" Type="string" Value="" />
+                </RegistryKey>
+
+                <RegistryKey Root="HKMU" Key="Software\Classes\.plantuml\OpenWithProgids">
+                    <RegistryValue Name="MDVu.MarkdownDocument" Type="string" Value="" />
+                </RegistryKey>
+
+                <RegistryKey Root="HKMU" Key="Software\Classes\.pu\OpenWithProgids">
+                    <RegistryValue Name="MDVu.MarkdownDocument" Type="string" Value="" />
+                </RegistryKey>
+
+                <RegistryKey Root="HKMU" Key="Software\Classes\.iuml\OpenWithProgids">
+                    <RegistryValue Name="MDVu.MarkdownDocument" Type="string" Value="" />
+                </RegistryKey>
+
+                <RegistryKey Root="HKMU" Key="Software\Classes\.wsd\OpenWithProgids">
+                    <RegistryValue Name="MDVu.MarkdownDocument" Type="string" Value="" />
+                </RegistryKey>
+
+                <RegistryKey Root="HKMU" Key="Software\Classes\.zenuml\OpenWithProgids">
+                    <RegistryValue Name="MDVu.MarkdownDocument" Type="string" Value="" />
+                </RegistryKey>
+
+                <RegistryKey Root="HKMU" Key="Software\Classes\.dot\OpenWithProgids">
+                    <RegistryValue Name="MDVu.MarkdownDocument" Type="string" Value="" />
+                </RegistryKey>
+
+                <RegistryKey Root="HKMU" Key="Software\Classes\.gv\OpenWithProgids">
+                    <RegistryValue Name="MDVu.MarkdownDocument" Type="string" Value="" />
+                </RegistryKey>
+
                 <!-- Application Registration for Windows "Default Apps" & "Open With" -->
                 <RegistryKey Root="HKMU" Key="Software\Classes\Applications\mdvu.exe">
                     <RegistryValue Name="FriendlyAppName" Type="string" Value="MDVu" />
@@ -96,6 +136,16 @@
                         <RegistryValue Name=".markdown" Type="string" Value="" />
                         <RegistryValue Name=".mdown" Type="string" Value="" />
                         <RegistryValue Name=".mkd" Type="string" Value="" />
+                        <RegistryValue Name=".mmd" Type="string" Value="" />
+                        <RegistryValue Name=".mermaid" Type="string" Value="" />
+                        <RegistryValue Name=".puml" Type="string" Value="" />
+                        <RegistryValue Name=".plantuml" Type="string" Value="" />
+                        <RegistryValue Name=".pu" Type="string" Value="" />
+                        <RegistryValue Name=".iuml" Type="string" Value="" />
+                        <RegistryValue Name=".wsd" Type="string" Value="" />
+                        <RegistryValue Name=".zenuml" Type="string" Value="" />
+                        <RegistryValue Name=".dot" Type="string" Value="" />
+                        <RegistryValue Name=".gv" Type="string" Value="" />
                     </RegistryKey>
                     <RegistryKey Key="shell\open\command">
                         <RegistryValue Type="string" Value="&quot;[#MdvuExe]&quot; &quot;%1&quot;" />
@@ -115,6 +165,16 @@
                         <RegistryValue Name=".markdown" Type="string" Value="MDVu.MarkdownDocument" />
                         <RegistryValue Name=".mdown" Type="string" Value="MDVu.MarkdownDocument" />
                         <RegistryValue Name=".mkd" Type="string" Value="MDVu.MarkdownDocument" />
+                        <RegistryValue Name=".mmd" Type="string" Value="MDVu.MarkdownDocument" />
+                        <RegistryValue Name=".mermaid" Type="string" Value="MDVu.MarkdownDocument" />
+                        <RegistryValue Name=".puml" Type="string" Value="MDVu.MarkdownDocument" />
+                        <RegistryValue Name=".plantuml" Type="string" Value="MDVu.MarkdownDocument" />
+                        <RegistryValue Name=".pu" Type="string" Value="MDVu.MarkdownDocument" />
+                        <RegistryValue Name=".iuml" Type="string" Value="MDVu.MarkdownDocument" />
+                        <RegistryValue Name=".wsd" Type="string" Value="MDVu.MarkdownDocument" />
+                        <RegistryValue Name=".zenuml" Type="string" Value="MDVu.MarkdownDocument" />
+                        <RegistryValue Name=".dot" Type="string" Value="MDVu.MarkdownDocument" />
+                        <RegistryValue Name=".gv" Type="string" Value="MDVu.MarkdownDocument" />
                     </RegistryKey>
                 </RegistryKey>
             </Component>

@@ -11,7 +11,7 @@ enum BenchmarkRunner {
         let url = URL(fileURLWithPath: path)
         do {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            let source = String(decoding: data, as: UTF8.self)
+            let source = MarkdownDocument.prepareSource(String(decoding: data, as: UTF8.self), for: url)
             let mermaid = options.mermaid && ProcessInfo.processInfo.environment["MDVU_BENCHMARK_MERMAID"] == "1"
             let pipeline = MarkdownPipeline(dialect: options.dialect, mermaid: mermaid, isDialectExplicit: options.isDialectExplicit)
             if ProcessInfo.processInfo.environment["MDVU_BENCHMARK_WARMUP"] != "0" {

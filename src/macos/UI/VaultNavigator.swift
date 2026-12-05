@@ -112,7 +112,7 @@ enum VaultScanner {
     }
 
     static func isSupported(url: URL) -> Bool {
-        MarkdownDocument.isMarkdown(url: url)
+        MarkdownDocument.isSupported(url: url)
     }
 
     static func scanFiles(in directory: URL, isCancelled: () -> Bool = { false }) -> [URL] {

@@ -179,7 +179,10 @@ fn run_headless(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         Some(ref path) if path.to_string_lossy() != "-" => {
             let s = fs::read_to_string(path)?;
             let url = get_base_url_for_file(path);
-            (s, url)
+            (
+                navigator::prepare_document_source(path, &s).into_owned(),
+                url,
+            )
         }
         _ => {
             let mut buf = String::new();
@@ -467,8 +470,13 @@ fn read_document(
         )
     });
     let base_url = get_base_url_for_file(path);
-    let (doc, effective_dialect) =
-        render_markdown_body(&source, dialect, explicit, theme, diagrams);
+    let (doc, effective_dialect) = render_markdown_body(
+        &navigator::prepare_document_source(path, &source),
+        dialect,
+        explicit,
+        theme,
+        diagrams,
+    );
     let title = doc
         .title
         .clone()
@@ -1117,7 +1125,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             if lower.starts_with("file://") {
                 if let Ok(url) = url::Url::parse(&uri) {
                     if let Ok(p) = url.to_file_path() {
-                        if navigator::is_markdown_file(&p) {
+                        if navigator::is_supported_document(&p) {
                             let _ = proxy_nav.send_event(UserEvent::OpenFileWithFragment(
                                 p,
                                 url.fragment().map(|s| s.to_string()),

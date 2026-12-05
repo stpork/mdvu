@@ -17,6 +17,35 @@ pub struct VaultItem {
 }
 
 pub const SUPPORTED_MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "txt"];
+pub const SUPPORTED_DIAGRAM_EXTENSIONS: &[&str] = &[
+    "mmd", "mermaid", "puml", "plantuml", "pu", "iuml", "wsd", "zenuml", "dot", "gv",
+];
+
+pub fn is_supported_document(path: &Path) -> bool {
+    is_markdown_file(path) || diagram_file_language(path).is_some()
+}
+
+fn diagram_file_language(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    match extension.as_str() {
+        "mmd" | "mermaid" => Some("mermaid"),
+        "puml" | "plantuml" | "pu" | "iuml" | "wsd" => Some("plantuml"),
+        "zenuml" => Some("zenuml"),
+        "dot" | "gv" => Some("dot"),
+        _ => None,
+    }
+}
+
+pub fn prepare_document_source<'a>(path: &Path, source: &'a str) -> std::borrow::Cow<'a, str> {
+    let Some(language) = diagram_file_language(path) else {
+        return source.into();
+    };
+    let source = source.trim_start_matches('\u{feff}');
+    // Choose a delimiter that cannot occur inside the source.
+    let width = source.split(|c| c != '~').map(str::len).max().unwrap_or(0);
+    let fence = "~".repeat(3.max(width + 1));
+    format!("{fence}{language}\n{source}\n{fence}\n").into()
+}
 
 pub fn is_markdown_file(path: &Path) -> bool {
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -147,7 +176,7 @@ fn scan_directory_tree_inner(dir: &Path, root_norm: &str, max_depth: usize) -> V
                 if !IGNORED_DIRS.contains(&name.as_str()) {
                     dirs.push((name, path));
                 }
-            } else if ft.is_file() && is_markdown_file(&path) {
+            } else if ft.is_file() && is_supported_document(&path) {
                 files.push((name, path));
             }
         }
@@ -219,7 +248,7 @@ pub fn flatten_vault_tree(tree: &[VaultItem]) -> Vec<VaultItem> {
 }
 
 pub fn find_first_markdown(root: &Path) -> Option<PathBuf> {
-    if root.is_file() && is_markdown_file(root) {
+    if root.is_file() && is_supported_document(root) {
         return Some(root.to_path_buf());
     }
     for candidate in ["README.md", "readme.md", "Index.md", "index.md"] {
@@ -232,7 +261,7 @@ pub fn find_first_markdown(root: &Path) -> Option<PathBuf> {
         let mut files: Vec<PathBuf> = entries
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.is_file() && is_markdown_file(p))
+            .filter(|p| p.is_file() && is_supported_document(p))
             .collect();
         files.sort();
         if let Some(first) = files.into_iter().next() {

@@ -22,8 +22,8 @@ class NativeCLI(unittest.TestCase):
         result = subprocess.run([BINARY, '--version'], cwd=self.root, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'mdvu ' + version)
-    def run_cli(self, content, *flags):
-        path = self.root / "схема note.md"
+    def run_cli(self, content, *flags, extension="md"):
+        path = self.root / f"схема note.{extension}"
         path.write_bytes(content.encode() if isinstance(content, str) else content)
         result = subprocess.run([BINARY, str(path), *flags], cwd=self.root, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
@@ -40,6 +40,22 @@ class NativeCLI(unittest.TestCase):
                     source, '--stdout', '--dialect', mode))
     def test_nul_is_not_end_of_document(self):
         self.assertIn('After', self.run_cli(b'# Before\n\0\n# After', '--stdout'))
+    def test_native_diagram_sources(self):
+        examples = {
+            "mermaid": ("mmd mermaid", "flowchart LR\nA --> B"),
+            "zenuml": ("zenuml", "Reader.open()"),
+            "plantuml": ("puml plantuml pu iuml wsd", "@startuml\nAlice -> Bob\n@enduml"),
+            "dot": ("dot gv", "digraph { a -> b }"),
+        }
+        for language, (extensions, source) in examples.items():
+            for extension in extensions.split():
+                with self.subTest(extension=extension):
+                    html = self.run_cli("\ufeff" + source, "--stdout", extension=extension.upper())
+                    renderer = "mermaid" if language in {"mermaid", "zenuml"} else "plantuml"
+                    self.assertIn(f'data-renderer="{renderer}"', html)
+        html = self.run_cli("flowchart LR\nA --> B", "--stdout", "--no-mermaid", extension="mmd")
+        self.assertIn('class="language-mermaid"', html)
+        self.assertNotIn('data-renderer=', html)
     def test_diagram_option_and_selective_standalone(self):
         source = '```mermaid\ngraph TD\nA-->B\n```'
         html = self.run_cli(source, '--stdout', '--standalone', '--no-mermaid')

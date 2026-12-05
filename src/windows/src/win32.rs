@@ -530,9 +530,14 @@ pub unsafe extern "system" fn menu_subclass_proc(
 }
 
 pub fn prompt_open_file() -> Option<PathBuf> {
+    let extensions = [
+        mdvu_core::SUPPORTED_MARKDOWN_EXTENSIONS,
+        mdvu_core::SUPPORTED_DIAGRAM_EXTENSIONS,
+    ]
+    .concat();
     rfd::FileDialog::new()
-        .set_title("Open Markdown File - MDVu")
-        .add_filter("Markdown Files", &["md", "markdown", "mdown", "mkd", "txt"])
+        .set_title("Open Markdown or Diagram File - MDVu")
+        .add_filter("Markdown and Diagram Files", &extensions)
         .pick_file()
 }
 
