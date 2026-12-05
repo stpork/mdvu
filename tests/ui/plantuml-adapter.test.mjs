@@ -19,3 +19,9 @@ test('malformed DOT and Viz errors reject instead of returning a picture',async(
  await assert.rejects(render(renderer,['@startdot','bad']),/Missing @enddot/);
  await assert.rejects(render(renderer,['@startdot','bad','@enddot']),/syntax error/);
 });
+test('standalone math reports the unavailable typesetter', async () => {
+  const renderer = createPlantUMLRenderer({}, {});
+  for (const directive of ['math', 'latex']) {
+    await assert.rejects(render(renderer, [`@start${directive}`, 'x^2', `@end${directive}`]), /typesetting is unavailable/);
+  }
+});
