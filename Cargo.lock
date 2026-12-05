@@ -1307,7 +1307,7 @@ dependencies = [
 
 [[package]]
 name = "mdvu-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "brotli-decompressor",
  "dunce",
@@ -1324,7 +1324,7 @@ dependencies = [
 
 [[package]]
 name = "mdvu-windows"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "dunce",
