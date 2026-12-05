@@ -24,6 +24,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Preserve Markdown priority when opening folders that also contain diagram sources. Build the Windows MSI when Cargo writes its artifacts outside the checkout.
 - Keep automatic folder opening within the selected directory. Verify and extract WiX from its pinned installer for each Windows package build.
 
+### If macOS blocks MDVu
+
+Verify the downloaded DMG or ZIP against its published SHA-256, then move `mdvu.app` to Applications. If macOS cannot verify the developer, try opening MDVu and choose **System Settings → Privacy & Security → Open Anyway**. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
+
+You can also remove the quarantine attribute from this verified copy in Terminal, then open MDVu again. For a home-folder installation, replace the path with `"$HOME/Applications/mdvu.app"`.
+
+```sh
+xattr -dr com.apple.quarantine /Applications/mdvu.app
+```
+
+If macOS reports malware or a damaged app after verification, discard that copy and download the installer again.
+
 ## [0.5.3] - 2026-10-30
 
 ### Changed

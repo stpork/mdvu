@@ -154,10 +154,7 @@ cargo build --release -p mdvu-windows --bin mdvu
 
 1. Download the `.dmg` or `.zip` from [Releases](https://github.com/stpork/mdvu/releases).
 2. Move `mdvu.app` into `/Applications` (or `~/Applications`).
-3. *(If macOS Gatekeeper flags an ad-hoc release on first launch)*:
-   ```sh
-   xattr -d com.apple.quarantine /Applications/mdvu.app
-   ```
+3. If macOS says it cannot verify the developer, follow [If macOS blocks MDVu](#if-macos-blocks-mdvu).
 4. *(Optional)* Link the CLI binary into your shell PATH:
    ```sh
    mkdir -p ~/.local/bin
@@ -165,6 +162,18 @@ cargo build --release -p mdvu-windows --bin mdvu
    # or system-wide (requires sudo):
    sudo ln -sf /Applications/mdvu.app/Contents/MacOS/mdvu /usr/local/bin/mdvu
    ```
+
+#### If macOS blocks MDVu
+
+MDVu builds use ad-hoc signing and are distributed without Apple notarization. Download the installer from [GitHub Releases](https://github.com/stpork/mdvu/releases/latest) and compare its SHA-256 with the published `.sha256` file. After the first attempt to open MDVu, choose **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
+
+To remove the quarantine attribute from this verified copy, paste the following command into Terminal and open MDVu again. For a home-folder installation, use `"$HOME/Applications/mdvu.app"` as the path.
+
+```sh
+xattr -dr com.apple.quarantine /Applications/mdvu.app
+```
+
+If macOS reports malware or a damaged app after verification, discard that copy and download the installer again.
 
 ---
 
