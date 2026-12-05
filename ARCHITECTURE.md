@@ -163,7 +163,7 @@ mdvu document.md --toc
   * `.\build.ps1 test`: Runs Rust workspace test suite.
   * `.\build.ps1 release`: Compiles optimized release binaries.
 * **Command Prompt**: `build.cmd` (`build.cmd`, `build.cmd release`, `build.cmd test`).
-* **WiX toolchain**: `scripts/build-windows.ps1` verifies the pinned WiX 7.0.1 x64 MSI's SHA-256, extracts the CLI and matching UI extension into `target/wix-7.0.1`, and builds with the project's accepted WiX 7 EULA (`-acceptEula wix7`). The build does not install a global WiX or .NET tool.
+* **WiX toolchain**: `scripts/build-windows.ps1` caches the pinned WiX 7.0.1 x64 MSI in `target`. Every build verifies the SHA-256 and extracts the CLI and matching UI extension into a fresh staging directory, removed after use. The project uses the accepted WiX 7 EULA (`-acceptEula wix7`), with no global WiX or .NET tool installation.
 * **MSI scope**: One dual-purpose MSI supports Program Files for all users and `%LOCALAPPDATA%\Programs\MDVu` for the current user without elevation. Directory assignments run before MSI costing. The interactive scope selection updates the destination. Shortcut and registry commands reference the installed `[#MdvuExe]`. Markdown and diagram Open With registrations use the selected user's or machine's registry scope. Finish sends an explicit `EndDialog` event.
 
 ### C. Continuous Integration (`.github/workflows/`)

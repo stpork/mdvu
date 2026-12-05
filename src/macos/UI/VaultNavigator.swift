@@ -115,8 +115,9 @@ enum VaultScanner {
         MarkdownDocument.isSupported(url: url)
     }
 
-    static func scanFiles(in directory: URL, isCancelled: () -> Bool = { false }) -> [URL] {
-        var files: [URL] = []
+    static func scanFiles(in directory: URL, limit: Int = 5000, isCancelled: () -> Bool = { false }) -> [URL] {
+        var markdown: [URL] = []
+        var diagrams: [URL] = []
         if let iterator = FileManager.default.enumerator(
             at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
@@ -128,14 +129,19 @@ enum VaultScanner {
                     if ignoredDirectoryNames.contains(url.lastPathComponent) || values?.isSymbolicLink == true {
                         iterator.skipDescendants()
                     }
-                } else if isSupported(url: url) {
-                    files.append(url.standardizedFileURL)
-                    if files.count == 5000 { break }
+                } else if values?.isSymbolicLink != true {
+                    if MarkdownDocument.isMarkdown(url: url) {
+                        markdown.append(url.standardizedFileURL)
+                        if markdown.count == limit { break }
+                    } else if diagrams.count < limit, isSupported(url: url) {
+                        diagrams.append(url.standardizedFileURL)
+                    }
                 }
             }
         }
-        files.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-        return files
+        return (markdown + diagrams.prefix(limit - markdown.count)).sorted {
+            $0.path.localizedStandardCompare($1.path) == .orderedAscending
+        }
     }
 
     static func scanChildren(of parent: VaultItem) -> [VaultItem] {

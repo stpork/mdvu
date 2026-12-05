@@ -78,24 +78,34 @@ Set-Content -Path "$ZipPath.sha256" -Value "$ZipHash  $(Split-Path $ZipPath -Lea
 $MsiPath = "dist/mdvu-$Version-windows-x86_64.msi"
 Write-Host "==> Building Windows MSI installer: $MsiPath" -ForegroundColor Cyan
 
-# Extract the pinned x64 CLI and its matching UI extension into the build cache.
+# Verify the cached MSI and extract a fresh CLI and UI extension for this build.
 # Administrative extraction does not install WiX or require a global .NET tool.
 $WixCache = (New-Item -ItemType Directory -Force -Path 'target').FullName
-$WixRoot = Join-Path $WixCache 'wix-7.0.1'
-$WixExe = Join-Path $WixRoot 'PFiles64\WiX Toolset v7.0\bin\wix.exe'
-$WixUI = Join-Path $WixRoot 'CFiles64\WixToolset\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll'
-if (-not ((Test-Path $WixExe) -and (Test-Path $WixUI))) {
-    $WixMsi = Join-Path $WixCache 'wix-cli-7.0.1-x64.msi'
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/wixtoolset/wix/releases/download/v7.0.1/wix-cli-x64.msi' -OutFile $WixMsi
-    if ((Get-FileHash $WixMsi -Algorithm SHA256).Hash -ne '93673c89ab33b1fd3f07ad5e609b7cae694bd716b2914259b61a41c02303b64c') {
+$WixMsi = Join-Path $WixCache 'wix-cli-7.0.1-x64.msi'
+$WixStage = (New-Item -ItemType Directory -Path (Join-Path $WixCache ('wix-7.0.1-' + [Guid]::NewGuid().ToString('N')))).FullName
+try {
+    $WixInput = Join-Path $WixStage 'wix-cli-x64.msi'
+    if (Test-Path -LiteralPath $WixMsi -PathType Leaf) {
+        Copy-Item -LiteralPath $WixMsi -Destination $WixInput
+    } else {
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/wixtoolset/wix/releases/download/v7.0.1/wix-cli-x64.msi' -OutFile $WixInput
+    }
+    if ((Get-FileHash $WixInput -Algorithm SHA256).Hash -ne '93673c89ab33b1fd3f07ad5e609b7cae694bd716b2914259b61a41c02303b64c') {
         throw 'WiX CLI download failed its SHA-256 integrity check'
     }
-    $Extract = Start-Process msiexec.exe -ArgumentList "/a `"$WixMsi`" /qn TARGETDIR=`"$WixRoot`"" -Wait -PassThru
+    if (-not (Test-Path -LiteralPath $WixMsi -PathType Leaf)) {
+        Copy-Item -LiteralPath $WixInput -Destination $WixMsi
+    }
+    $WixRoot = Join-Path $WixStage 'extracted'
+    $Extract = Start-Process msiexec.exe -ArgumentList "/a `"$WixInput`" /qn TARGETDIR=`"$WixRoot`"" -Wait -PassThru
     if ($Extract.ExitCode -ne 0) { throw "WiX extraction failed: $($Extract.ExitCode)" }
+    $WixExe = Join-Path $WixRoot 'PFiles64\WiX Toolset v7.0\bin\wix.exe'
+    $WixUI = Join-Path $WixRoot 'CFiles64\WixToolset\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll'
+    & $WixExe build -acceptEula wix7 -arch x64 -ext $WixUI -culture en-US -d "Version=$Version" -d "DistDir=$DistDir" -pdbtype none -o $MsiPath packaging/windows/mdvu.wxs
+    if ($LASTEXITCODE -ne 0) { throw "WiX build failed with exit code $LASTEXITCODE" }
+} finally {
+    Remove-Item -LiteralPath $WixStage -Recurse -Force
 }
-
-& $WixExe build -acceptEula wix7 -arch x64 -ext $WixUI -culture en-US -d "Version=$Version" -d "DistDir=$DistDir" -pdbtype none -o $MsiPath packaging/windows/mdvu.wxs
-if ($LASTEXITCODE -ne 0) { throw "WiX build failed with exit code $LASTEXITCODE" }
 
 $MsiHash = (Get-FileHash -Path $MsiPath -Algorithm SHA256).Hash.ToLower()
 Set-Content -Path "$MsiPath.sha256" -Value "$MsiHash  $(Split-Path $MsiPath -Leaf)"

@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Preserve multiline HTML-like labels in DOT and render PlantUML DOT blocks with comments around the directive. Report unavailable standalone PlantUML math and LaTeX typesetting as an error.
 - Keep Windows file-read errors visible when a standalone diagram cannot be opened.
 - Preserve Markdown priority when opening folders that also contain diagram sources. Build the Windows MSI when Cargo writes its artifacts outside the checkout.
+- Keep automatic folder opening within the selected directory. Verify and extract WiX from its pinned installer for each Windows package build.
 
 ## [0.5.3] - 2026-10-30
 

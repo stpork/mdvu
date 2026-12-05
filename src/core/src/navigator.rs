@@ -251,9 +251,16 @@ pub fn find_first_markdown(root: &Path) -> Option<PathBuf> {
     if root.is_file() && is_supported_document(root) {
         return Some(root.to_path_buf());
     }
+    let canonical_root = dunce::canonicalize(root).ok()?;
+    let is_local_file = |path: &Path| {
+        path.is_file()
+            && dunce::canonicalize(path).is_ok_and(|target| {
+                target.starts_with(&canonical_root) && is_supported_document(&target)
+            })
+    };
     for candidate in ["README.md", "readme.md", "Index.md", "index.md"] {
         let p = root.join(candidate);
-        if p.exists() && p.is_file() {
+        if is_local_file(&p) {
             return Some(p);
         }
     }
@@ -266,8 +273,9 @@ pub fn find_first_markdown(root: &Path) -> Option<PathBuf> {
         files.sort();
         return files
             .iter()
-            .find(|path| is_markdown_file(path))
-            .or_else(|| files.first())
+            .filter(|path| is_markdown_file(path))
+            .chain(files.iter().filter(|path| !is_markdown_file(path)))
+            .find(|path| is_local_file(path))
             .cloned();
     }
     None
@@ -696,5 +704,21 @@ mod tests {
         assert!(base_url.ends_with('/'));
 
         let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_opening_skips_links_outside_the_selected_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        let outside = temp.path().join("outside.dot");
+        fs::write(&outside, "digraph { A -> B }").unwrap();
+        for name in ["README.md", "a.dot"] {
+            std::os::unix::fs::symlink(&outside, folder.join(name)).unwrap();
+        }
+        let diagram = folder.join("b.dot");
+        fs::write(&diagram, "digraph { C -> D }").unwrap();
+        assert_eq!(find_first_markdown(&folder), Some(diagram));
     }
 }

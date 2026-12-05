@@ -170,7 +170,7 @@ cargo build --release -p mdvu-windows --bin mdvu
 
 ### 5. Build & Install From Source
 
-Requirements: macOS 13.0+, Swift 6 / Xcode Command Line Tools (`xcode-select --install`), and the stable Rust toolchain with Cargo. Universal builds also require the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets. Windows builds require Rust, the MSVC C++ build tools and the Windows SDK. The MSI packaging script fetches and verifies WiX 7.0.1 the first time it runs.
+Requirements: macOS 13.0+, Swift 6 / Xcode Command Line Tools (`xcode-select --install`), and the stable Rust toolchain with Cargo. Universal builds also require the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets. Windows builds require Rust, the MSVC C++ build tools and the Windows SDK. The MSI packaging script downloads WiX 7.0.1 once and verifies its installer before each extraction.
 
 The examples below build `develop`. For a published version, check out its corresponding `vX.Y.Z` tag before building.
 

@@ -14,6 +14,9 @@ struct AuditRegressionTests {
         let diagram = directory.appendingPathComponent("0.dot")
         for url in [first, second] { try "# Heading".write(to: url, atomically: true, encoding: .utf8) }
         try "digraph { A -> B }".write(to: diagram, atomically: true, encoding: .utf8)
+        let limited = VaultScanner.scanFiles(in: directory, limit: 1)
+        #expect(limited.count == 1)
+        #expect(limited.allSatisfy(MarkdownDocument.isMarkdown))
         let nav = VaultNavigatorView()
         let outlines = nav.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSOutlineView }
         let outline = try #require(outlines.first)
