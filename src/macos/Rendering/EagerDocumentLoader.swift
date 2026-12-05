@@ -10,7 +10,7 @@ final class EagerDocumentLoader: @unchecked Sendable {
         let url = URL(fileURLWithPath: path).standardizedFileURL
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { return }
-        guard MarkdownDocument.isMarkdown(url: url) else { return }
+        guard MarkdownDocument.isSupported(url: url) else { return }
         shared.begin(url: url, options: options, diagramTheme: diagramTheme)
     }
 
@@ -20,7 +20,7 @@ final class EagerDocumentLoader: @unchecked Sendable {
         pendingURL = url
         pendingTask = Task.detached(priority: .userInitiated) {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            let source = String(decoding: data, as: UTF8.self)
+            let source = MarkdownDocument.prepareSource(String(decoding: data, as: UTF8.self), for: url)
             let pipeline = MarkdownPipeline(dialect: options.dialect, mermaid: options.mermaid, isDialectExplicit: options.isDialectExplicit)
             return autoreleasepool { pipeline.render(source, diagramTheme: options.theme == .system ? diagramTheme : options.theme.rawValue) }
         }

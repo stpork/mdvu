@@ -8,11 +8,11 @@ import re
 from urllib.request import urlopen
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--data', type=Path, help='Local CaseFolding-17.0.0.txt; otherwise download it')
+parser.add_argument('--data', type=Path, help='Local CaseFolding-18.0.0.txt; otherwise download it')
 parser.add_argument('--check', action='store_true')
 args = parser.parse_args()
-data = args.data.read_bytes() if args.data else urlopen('https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt', timeout=30).read()
-if hashlib.sha256(data).hexdigest() != 'ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183':
+data = args.data.read_bytes() if args.data else urlopen('https://www.unicode.org/Public/18.0.0/ucd/CaseFolding.txt', timeout=30).read()
+if hashlib.sha256(data).hexdigest() != 'a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d':
     raise SystemExit('Unexpected Unicode input; review the version and checksum before updating')
 parents = {}
 
@@ -46,4 +46,4 @@ if args.check:
         raise SystemExit('Generated case-folding classes are out of date')
 else:
     path.write_text(after, encoding='utf-8', newline='\n')
-print(f'Unicode 17.0.0: {len(groups)} classes, {len(classes.encode())} UTF-8 bytes')
+print(f'Unicode 18.0.0: {len(groups)} classes, {len(classes.encode())} UTF-8 bytes')

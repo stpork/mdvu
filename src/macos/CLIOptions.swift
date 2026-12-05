@@ -36,6 +36,27 @@ enum ThemeChoice: String { case system, light, dark }
 
 enum MarkdownDocument {
     static let supportedExtensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
+    static let diagramLanguages = [
+        "mmd": "mermaid", "mermaid": "mermaid",
+        "puml": "plantuml", "plantuml": "plantuml", "pu": "plantuml", "iuml": "plantuml", "wsd": "plantuml",
+        "zenuml": "zenuml", "dot": "dot", "gv": "dot"
+    ]
+
+    static var supportedDocumentExtensions: [String] {
+        (Array(supportedExtensions) + Array(diagramLanguages.keys)).sorted()
+    }
+
+    static func isSupported(url: URL) -> Bool {
+        isMarkdown(url: url) || diagramLanguages[url.pathExtension.lowercased()] != nil
+    }
+
+    static func prepareSource(_ source: String, for url: URL) -> String {
+        guard let language = diagramLanguages[url.pathExtension.lowercased()] else { return source }
+        let source = source.first == "\u{FEFF}" ? String(source.dropFirst()) : source
+        let width = source.split(whereSeparator: { $0 != "~" }).map(\.count).max() ?? 0
+        let fence = String(repeating: "~", count: max(3, width + 1))
+        return "\(fence)\(language)\n\(source)\n\(fence)\n"
+    }
     static func isMarkdown(url: URL) -> Bool {
         supportedExtensions.contains(url.pathExtension.lowercased())
     }
@@ -48,13 +69,13 @@ struct CLIOptions {
     Ultra-fast native Markdown viewer & headless renderer.
 
     Arguments:
-      [FILE]                   Markdown file path (reads from stdin if omitted with -o/--stdout or "-")
+      [FILE]                   Markdown file, diagram file or folder (reads Markdown from stdin with "-" or no path in export mode)
 
     Headless / Export Options:
       -o, --output <OUTPUT>    Render to HTML file instead of opening GUI
           --stdout             Render HTML to stdout instead of opening GUI
           --toc                Output Table of Contents (JSON) to stdout and exit
-      -s, --standalone         Embed offline diagram & math engines (KaTeX, Mermaid, PlantUML)
+      -s, --standalone         Embed the offline diagram and math engines needed by the exported HTML
           --title <TITLE>      Override document title
 
     Display & Dialect Options:
@@ -62,7 +83,7 @@ struct CLIOptions {
       -t, --theme <THEME>      system, light, dark [default: system]
           --full-width         Enable full-width article view
           --navigator          Open with directory navigator sidebar
-          --no-mermaid         Disable Mermaid/ZenUML and PlantUML diagrams
+          --no-mermaid         Show diagram source for Mermaid, ZenUML, PlantUML and Graphviz
 
     Diagnostic Options:
           --benchmark          Run Markdown parsing benchmarks

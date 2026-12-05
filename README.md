@@ -24,6 +24,8 @@
   <img src="packaging/assets/MDVu.jpg" alt="mdvu screenshot" width="900" style="border-radius: 8px; box-shadow: 0 8px 30px rgba(0,0,0,0.12);">
 </p>
 
+The feature list describes this source checkout. The download links serve the latest stable build. Check the [changelog](CHANGELOG.md) for feature availability by version.
+
 ---
 
 ## Why mdvu?
@@ -33,8 +35,8 @@ Read Markdown, diagrams and math in a compact native app for Mac and Windows. Th
 * **Responsive Reading**: Diagram execution uses a separate renderer so scrolling and zoom can continue while a diagram is being generated. Native fixture tests measure cold interaction latency and process memory.
 * **Unified Markdown Engine**: High-throughput `pulldown-cmark` parser with CommonMark parsing, GFM extensions and security tagfiltering.
 * **Rich Markdown Dialects & Extensions**: Native support for **GitHub GFM**, **Obsidian** (callouts `[!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!DANGER]`, wiki-links `[[target|label]]`, and embeds `![[image.png]]`), **MkDocs** (`!!!`, `???`, `???+`), **Docusaurus / VuePress** (`:::note` containers), **CriticMarkup** (`{++add++}`, `{--del--}`, `{~~old~>new~~}`, `{==mark==}`, `{>>comment<<}`), **Subscript & Superscript** (`~sub~`, `^sup^`, `^^underline^^`), and **GitLab TOC** (`[[_TOC_]]`).
-* **Native Math Formulas (LaTeX / KaTeX)**: Full offline rendering for inline (`$...$`) and display (`$$...$$` or ````math```` blocks) mathematical formulas via an LZMA-compressed KaTeX engine (~64 KB) and native MathML Core rendering with dark/light mode integration and zero font downloads.
-* **Offline Diagrams (Mermaid, ZenUML & PlantUML)**: Bundled **Mermaid 12.2.0**, **ZenUML Core 4.12.1** (plugin 1.0.1), **ELK 0.12.1**, and **PlantUML Core 1.2026.9** + **Viz.js 3.31.0** (Graphviz 16.1.0) with **LZMA Ultra** compression. Renders 100% offline with zero Java requirement, independent lazy loading, isolated native diagram execution, and runtime-aware disk caching.
+* **Native Math Formulas (LaTeX / KaTeX)**: Offline rendering for inline (`$...$`) and display (`$$...$$` or `math` fences) formulas through KaTeX and native MathML, with light/dark mode and no font downloads.
+* **Offline diagrams** from Markdown fences and standalone Mermaid, ZenUML, PlantUML and Graphviz files. Both platforms load the required engines on demand and cache rendered SVGs.
 * **Native Zoom & Window Management**:
   * macOS: Trackpad pinch-to-zoom (`.magnify`), smart magnify (`.smartMagnify`), compound toolbar control (`[-][ 100% ][+]`), magnetic $\pm 2.5\%$ snapping, native titlebar behavior, and 3-pane split view with Vault Navigator (`⌥⌘D`).
   * Windows: DWM Windows 11 immersive dark mode titlebars, native menus, a WebView2 reader toolbar and sidebars, and a live atomic-save file watcher (`notify`).
@@ -113,7 +115,7 @@ Start with **DMG on macOS** or **MSI on Windows**. Portable ZIP variants are und
    msiexec /i mdvu-X.Y.Z-windows-x86_64.msi ALLUSERS=1 /qn
    ```
    * Automatically configures `mdvu` in `PATH` (user `PATH` for per-user, system `PATH` for all users).
-   * Creates a Start Menu shortcut (`MDVu`) and registers `.md`, `.markdown`, `.mdown`, `.mkd` in Explorer's **Open with** menu.
+   * Creates a Start Menu shortcut (`MDVu`) and registers `.md`, `.markdown`, `.mdown`, `.mkd` in Explorer's **Open with** menu. The 0.6.0 installer also adds all ten [diagram source extensions](#offline-diagrams) to **Open with**.
 
 #### Option B: Package manager manifests
 
@@ -152,10 +154,7 @@ cargo build --release -p mdvu-windows --bin mdvu
 
 1. Download the `.dmg` or `.zip` from [Releases](https://github.com/stpork/mdvu/releases).
 2. Move `mdvu.app` into `/Applications` (or `~/Applications`).
-3. *(If macOS Gatekeeper flags an ad-hoc release on first launch)*:
-   ```sh
-   xattr -d com.apple.quarantine /Applications/mdvu.app
-   ```
+3. If macOS says it cannot verify the developer, follow [If macOS blocks MDVu](#if-macos-blocks-mdvu).
 4. *(Optional)* Link the CLI binary into your shell PATH:
    ```sh
    mkdir -p ~/.local/bin
@@ -164,11 +163,23 @@ cargo build --release -p mdvu-windows --bin mdvu
    sudo ln -sf /Applications/mdvu.app/Contents/MacOS/mdvu /usr/local/bin/mdvu
    ```
 
+#### If macOS blocks MDVu
+
+MDVu builds use ad-hoc signing and are distributed without Apple notarization. Download the installer from [GitHub Releases](https://github.com/stpork/mdvu/releases/latest) and compare its SHA-256 with the published `.sha256` file. After the first attempt to open MDVu, choose **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
+
+To remove the quarantine attribute from this verified copy, paste the following command into Terminal and open MDVu again. For a home-folder installation, use `"$HOME/Applications/mdvu.app"` as the path.
+
+```sh
+xattr -dr com.apple.quarantine /Applications/mdvu.app
+```
+
+If macOS reports malware or a damaged app after verification, discard that copy and download the installer again.
+
 ---
 
 ### 5. Build & Install From Source
 
-Requirements: macOS 13.0+, Swift 6 / Xcode Command Line Tools (`xcode-select --install`), and the stable Rust toolchain with Cargo. Universal builds also require the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets. Windows builds require Rust, the MSVC C++ build tools and the Windows SDK; packaging additionally uses WiX as configured by `scripts/build-windows.ps1`.
+Requirements: macOS 13.0+, Swift 6 / Xcode Command Line Tools (`xcode-select --install`), and the stable Rust toolchain with Cargo. Universal builds also require the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets. Windows builds require Rust, the MSVC C++ build tools and the Windows SDK. The MSI packaging script downloads WiX 7.0.1 once and verifies its installer before each extraction.
 
 The examples below build `develop`. For a published version, check out its corresponding `vX.Y.Z` tag before building.
 
@@ -212,6 +223,9 @@ ln -s "$PWD/dist/mdvu.app/Contents/MacOS/mdvu" ~/.local/bin/mdvu
 # Open a single file
 mdvu README.md
 
+# Open a standalone diagram
+mdvu architecture.puml
+
 # macOS: open multiple files in separate windows (Windows accepts one path per invocation)
 mdvu ARCHITECTURE.md CHANGELOG.md
 
@@ -231,8 +245,8 @@ mdvu --full-width document.md
 # Export Markdown to an HTML file
 mdvu README.md -o output.html
 
-# Embed offline diagram & math engines (KaTeX, Mermaid, PlantUML) into the HTML
-mdvu README.md -o output.html --standalone
+# Export a diagram as HTML with its offline engine
+mdvu architecture.puml -o output.html --standalone
 
 # Stream rendered HTML directly to stdout (useful for piping)
 mdvu README.md --stdout | grep -i "<article>"
@@ -260,7 +274,7 @@ mdvu --snapshot output.png README.md
 | `-d, --dialect <PROFILE>` | Dialect profile: `generic`, `github`/`gfm`, `obsidian`, `mkdocs`, `docusaurus`, `commonmark`, `hugo`; automatic selection also accepts `auto` | Automatic, falling back to `generic` |
 | `--full-width` | Open in edge-to-edge full width mode | macOS: saved preference; Windows: off |
 | `--navigator` | Open with the File & Vault Navigator pane visible (`⌥⌘D`) | macOS: saved preference; Windows: off |
-| `--no-mermaid` | Disable Mermaid/ZenUML and PlantUML-family diagrams | Diagram rendering enabled |
+| `--no-mermaid` | Show source for Mermaid, ZenUML, PlantUML and Graphviz diagrams. KaTeX stays enabled. | Diagram rendering enabled |
 | `--snapshot <file.png>` | Headless render to PNG image and exit (macOS) | None |
 | `--benchmark <FILE>` | Measure Markdown processing without opening the GUI | Disabled |
 | `--version` | Display version information and exit (`-v` on macOS; `-V` on Windows) | None |
@@ -310,31 +324,38 @@ mdvu --snapshot output.png README.md
 
 ---
 
-### 📊 Offline Diagram Rendering (Mermaid, ZenUML & PlantUML)
+### Offline diagrams
 
-`mdvu` bundles fully offline rendering engines compressed with **LZMA Ultra** for maximum storage efficiency:
+Open these files from Finder or Explorer, the app's Open dialog, the file navigator or the command line. Drag and drop works on both platforms. Markdown documents can use the same engines through fenced code blocks.
 
-* **Mermaid 12.2.0**:
+| Engine | Standalone files | Markdown fence |
+| :--- | :--- | :--- |
+| Mermaid | `.mmd`, `.mermaid` | `mermaid` |
+| ZenUML | `.zenuml` | `zenuml` or `mermaid` with a `zenuml` directive |
+| PlantUML | `.puml`, `.plantuml`, `.pu`, `.iuml`, `.wsd` | `plantuml`, `puml` |
+| Graphviz DOT | `.dot`, `.gv` | `dot`, `graphviz`, or `@startdot` inside a PlantUML fence |
+
+See all 80 [verified diagram examples](https://stpork.github.io/mdvu/diagrams/) in the 0.6.0 preview. PlantUML include fragments need a complete diagram to render.
+
+* **Mermaid 12.4.1**:
   * **Core Grammars**: `flowchart`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gitGraph`, `gantt`, `pie`, `mindmap`, `quadrantChart`, `requirementDiagram`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`.
-  * **Extended Types**: `ishikawa-beta` (fishbone diagrams), `swimlane-beta` (workflow swimlanes), `packet-beta` (binary packet protocols), `kanban`, `block-beta`, `architecture-beta`, `radar-beta`, `sankey-beta`, and `xychart-beta`.
-  * **ZenUML Core 4.12.1 / Mermaid Plugin 1.0.1**: Support for concise ZenUML sequence diagrams within ````mermaid`` and standalone ````zenuml`` code blocks, sharing the same renderer and SVG cache.
-  * **Auto-Quoting Resilience**: Grammar preprocessor automatically quotes unquoted labels containing hyphens in `requirementDiagram` and complex models.
-* **PlantUML 1.2026.9 (`@plantuml/core`) + Graphviz (`Viz.js 3.31.0` / Graphviz 16.1.0)**:
+  * **Extended grammars**: Architecture, block, Cynefin, event modeling, fishbone, journey, kanban, packet, radar, Sankey, swimlane, timeline, tree view, treemap, Venn, Wardley, XY charts, use case, agent flow, and railroad diagrams, including EBNF, ABNF and PEG.
+  * **ZenUML Core 4.15.2 / Mermaid Plugin 1.0.1**: Support for concise ZenUML sequence diagrams within ````mermaid`` and standalone ````zenuml`` code blocks, sharing the same renderer and SVG cache.
+  * **Requirement diagrams**: MDVu quotes unquoted `id`, `text` and `docref` field values before rendering.
+* **PlantUML 1.2026.10 (`@plantuml/core`) + Graphviz (`Viz.js 3.31.0` / Graphviz 16.1.0)**:
   * **Offline JavaScript/WebAssembly**: Executes locally through TeaVM and Viz.js in WebKit on macOS or WebView2 on Windows. **No Java runtime (JRE/JVM) or external binaries required.**
   * **Fenced Blocks**: Supports both ````plantuml`` and ````puml`` code fences.
   * **UML Models**: Sequence diagrams, Class models with inheritance and associations, State machines, Activity diagrams, Component architectures, Object diagrams, Deployment diagrams, and Use-case models.
   * **Non-UML Families**: JSON/YAML data tree visualizers, Salt UI wireframes, Archimate enterprise models, MindMaps, Work Breakdown Structures (WBS), Gantt schedules, and Network (`nwdiag`) diagrams.
   * **Dark Mode & Transparency**: Automatically adapts to document theme with transparent SVG backgrounds.
   * **Included libraries**: C4-PlantUML 2.14.0 and ArchiMate 3.2.2 render offline through `!include <C4/C4_Context>`, `<C4/C4_Container>`, `<archimate/Archimate>` and their library files.
-  * **DOT**: `@startdot` blocks use the same bundled Graphviz/Viz.js instance as PlantUML, with no additional engine or Java requirement.
-  * **Runtime limits**: The JavaScript port supports fewer diagram types than the Java engine; Ditaa, standalone AsciiMath/LaTeX, chronology, Chen ER, files, board, wire, flow, HCL, BPM and git are not available. Other optional standard libraries are not bundled. Unsupported and error SVGs are reported as rendering errors.
+  * **DOT**: DOT files, fences and `@startdot` blocks use the same bundled Viz.js instance as PlantUML.
+  * **Chen ER**: Entity-relationship diagrams using Chen notation render offline.
+  * **Creole and themes**: `@startcreole` and the built-in `!theme` definitions work offline.
+  * **Runtime limits**: Ditaa, standalone AsciiMath/LaTeX, chronology, files, board, wire, flow, HCL, BPM, git and Sudoku are unavailable in the JavaScript port. The viewer reports unsupported diagrams and rendering errors.
 * **Isolated Diagram Execution**:
   * Native builds generate diagrams in a separate renderer and attach SVGs near the reading viewport. The renderer is released after inactivity; a bounded queue and cache limit retained work.
-* **On-Demand Lazy Decompression**:
-  * Documents without diagrams do not load the diagram engines; their LZMA archives remain compressed.
-  * macOS release bundles store compressed runtimes once in `Contents/Resources`, shared by both CPU architectures. Windows embeds them in the executable.
-  * Documents with only Mermaid diagrams decompress only `mermaid.lzma` (1.64 MiB).
-  * Documents with only PlantUML diagrams decompress only `plantuml.lzma` (1.22 MiB, including C4 and ArchiMate).
+* **On-demand loading**: MDVu decompresses each Brotli engine only when needed. Mermaid and ZenUML share a runtime, as do PlantUML and Graphviz. KaTeX loads separately for math.
 * **Runtime-aware SVG Disk Cache**:
   * SVGs are cached to `~/Library/Caches/mdvu/diagrams` on macOS and `%LOCALAPPDATA%\mdvu\Caches\diagrams` on Windows; `MDVU_CACHE_DIR` overrides the directory. Keys cover renderer, source, theme, app version and the locked runtime manifest.
   * Renders once; subsequent loads reuse cached SVG and bypass diagram generation.
@@ -375,7 +396,7 @@ mdvu --snapshot output.png README.md
 * **Matching Pane Headers**: Both panels have a leading icon, title and × button to hide the panel.
 * **One File Navigator**: The right pane switches between **Tree** (folders and files) and **List** (recursive relative file paths). The left pane shows only the current document’s table of contents.
 * **Smart Root Detection**: Automatically walks up directory ancestors looking for `.obsidian` or `.git` boundaries, anchoring the root at your true vault or repository level.
-* **Folder Opening**: An explicitly opened folder stays the root while you browse its documents. macOS selects the first file in its sorted recursive list; Windows prefers a top-level README/index, then the first top-level Markdown file.
+* **Folder Opening**: An explicitly opened folder stays the navigator root. macOS selects the first Markdown file in its sorted recursive list. Windows prefers a top-level README or index, then the first top-level Markdown file. If there are no Markdown files in the respective search, MDVu opens the first supported diagram.
 * **Background Scanning**: macOS loads Tree folders on demand and limits its recursive List to 5,000 files. Windows scans a tree up to six levels deep in the background and derives List mode from that tree. Both skip ignored directories, application packages and directory symlinks. Windows also accepts `.txt` files in its navigator and open dialog.
 * **Active Selection**: Switching views preserves the current document without reloading it. Opening files and navigating Back/Forward highlights the active file in either view.
 * **Native Keyboard & Click Flow**: Single-click opens files; double-click expands or collapses directories; Return/Enter opens the highlighted note.
@@ -414,9 +435,9 @@ mdvu --snapshot output.png README.md
 ### Third-Party Software & Licenses
 * [pulldown-cmark](https://github.com/raphlinus/pulldown-cmark) — MIT / Apache-2.0 (c) Raph Levien and pulldown-cmark contributors.
 * [wry](https://github.com/tauri-apps/wry) & [tao](https://github.com/tauri-apps/tao) — MIT / Apache-2.0 (c) The Tauri Programme within The Commons Conservancy.
-* [lzma-rust2](https://github.com/hasenbanck/lzma-rust2) — Apache-2.0.
-* [Mermaid.js 12.2.0](https://github.com/mermaid-js/mermaid) — MIT (c) Knut Sveidqvist and Mermaid Contributors.
+* [brotli-decompressor](https://github.com/dropbox/rust-brotli-decompressor) and its allocators — BSD-3-Clause, © Dropbox, Inc.
+* [Mermaid.js 12.4.1](https://github.com/mermaid-js/mermaid) — MIT (c) Knut Sveidqvist and Mermaid Contributors.
 * [ZenUML Plugin 1.0.1](https://github.com/mermaid-js/mermaid-zenuml) — MIT (c) Mermaid Contributors.
-* [PlantUML Core 1.2026.9](https://github.com/plantuml/plantuml) — MIT (c) PlantUML Team.
+* [PlantUML Core 1.2026.10](https://github.com/plantuml/plantuml) — MIT (c) PlantUML Team.
 * [Viz.js 3.31.0 (Graphviz 16.1.0)](https://github.com/mdaines/viz.js) — MIT (c) Michael Daines, Graphviz Contributors.
 * [KaTeX 0.19.1](https://github.com/KaTeX/KaTeX) — MIT (c) Emily Eisenberg, Sophie Alpert, and KaTeX Contributors.

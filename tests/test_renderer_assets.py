@@ -1,7 +1,6 @@
 """Verify that shipped offline runtimes match the reviewed dependency manifest."""
 import hashlib
 import json
-import lzma
 import subprocess
 from pathlib import Path
 import unittest
@@ -30,19 +29,23 @@ class RendererAssetsTests(unittest.TestCase):
             self.assertEqual(lock['node_modules/' + name]['version'], version)
         # These major-version overrides must reach every transitive copy, not just
         # the root package used to populate the manifest.
+        overrides = json.loads((ROOT / 'scripts/runtime-assets/package.json').read_text())['overrides']
         for path, package in lock.items():
             name = path.split('node_modules/')[-1]
             if name in {'@zenuml/core', 'elkjs', 'katex'}:
                 self.assertEqual(package['version'], packages[name], path)
-            if name == 'marked':
-                self.assertEqual(package['version'], '18.1.2', path)
+            if name in {'marked', 'dompurify'}:
+                self.assertEqual(package['version'], overrides[name], path)
         for name, expected in manifest['assets'].items():
             with self.subTest(asset=name):
-                compressed = (ROOT / 'assets' / (name + '.lzma')).read_bytes()
+                compressed = (ROOT / 'assets' / (name + '.br')).read_bytes()
                 self.assertEqual(len(compressed), expected['compressedBytes'])
                 self.assertEqual(hashlib.sha256(compressed).hexdigest(), expected['sha256'])
-                self.assertEqual(compressed[:5], bytes.fromhex('5d00000004'))
-                source = lzma.decompress(compressed)
+                source = subprocess.run(
+                    ['node', '-e', "const fs = require('node:fs'); "
+                     "fs.writeFileSync(1, require('node:zlib').brotliDecompressSync(fs.readFileSync(0)))"],
+                    input=compressed, stdout=subprocess.PIPE, check=True,
+                ).stdout
                 self.assertEqual(len(source), expected['sourceBytes'])
                 self.assertNotIn(b'\x00', source)
 

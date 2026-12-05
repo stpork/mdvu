@@ -13,10 +13,7 @@ const next=job.dark?'dark':'default';
 if(theme!==next){mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:1000000,maxEdges:10000,theme:next,themeVariables:{background:'transparent'},suppressErrorRendering:true});theme=next}
 svg=(await mermaid.render('mdvu-worker-diagram',job.source)).svg;
 }else if(job.renderer==='plantuml'){
-const lines=job.source.trim().split(/\r?\n/);
-if(!lines.some(l=>/^\s*@start/i.test(l))){lines.unshift('@startuml');lines.push('@enduml')}
-if(job.dark&&!/^\s*@startdot\b/i.test(lines[0])&&!lines.some(l=>/^\s*skinparam\s+backgroundColor/i.test(l)))lines.splice(1,0,'skinparam backgroundColor transparent');
-svg=await new Promise((resolve,reject)=>PlantUML.renderToString(lines,value=>value?resolve(value):reject(new Error('PlantUML returned empty output')),error=>reject(new Error(error)),{dark:job.dark}));
+svg=await new Promise((resolve,reject)=>PlantUML.renderToString(job.source.split(/\r?\n/),value=>value?resolve(value):reject(new Error('PlantUML returned empty output')),error=>reject(new Error(error)),{dark:job.dark}));
 window.__mdvuValidateDiagramSVG('plantuml',svg);
 }else throw new Error('Unknown diagram renderer');
 if(typeof svg!=='string'||svg.length>10000000)throw new Error('Diagram output exceeds 10 MB');

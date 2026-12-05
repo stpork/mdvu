@@ -2,7 +2,6 @@
 """Rebuild the shared offline engines from locked npm packages (Node 22+, Python 3)."""
 import hashlib
 import json
-import lzma
 from pathlib import Path
 import shutil
 import subprocess
@@ -34,7 +33,7 @@ entry.write_text("import mermaid from 'mermaid';\nimport zenuml from '@mermaid-j
                  "globalThis.mermaid=mermaid;globalThis['mermaid-zenuml']=zenuml;\n")
 mermaid = bundle(entry, BUILD / 'mermaid.js')
 entry = BUILD / 'plantuml-entry.mjs'
-entry.write_text("import * as Viz from '@viz-js/viz';\nimport * as PlantUML from '@plantuml/core';\n"
+entry.write_text("import * as Viz from '@viz-js/viz';\nimport * as PlantUML from '@plantuml/core';\nimport './node_modules/@plantuml/core/themes.js';\n"
                  + ''.join(f"import './{name}.min.js';\n" for name in stdlib)
                  + "import '../../assets/diagram-output.js';\n"
                  + "import {createPlantUMLRenderer} from '../../assets/plantuml-adapter.mjs';\n"
@@ -46,14 +45,24 @@ entry.write_text("import * as Viz from '@viz-js/viz';\nimport * as PlantUML from
 plantuml = bundle(entry, BUILD / 'plantuml.js',
                   '--define:import.meta.url="https://mdvu-runtime.invalid/viz.js"')
 katex = (modules / 'katex/dist/katex.min.js').read_bytes()
-manifest = {'compression': 'LZMA1 / .lzma, preset 9 extreme (64 MiB dictionary)', 'packages': {}, 'stdlib': stdlib, 'assets': {}}
+manifest = {'compression': 'Brotli / .br, quality 11, lgwin 24', 'packages': {}, 'stdlib': stdlib, 'assets': {}}
 for name in json.loads((BUILD / 'package.json').read_text())['dependencies']:
     package = json.loads((modules / name / 'package.json').read_text())
     manifest['packages'][name] = package['version']
 for name, source in [('mermaid', mermaid), ('plantuml', plantuml), ('katex', katex)]:
-    compressed = lzma.compress(source, format=lzma.FORMAT_ALONE, preset=9 | lzma.PRESET_EXTREME)
-    assert lzma.decompress(compressed) == source
-    (ROOT / 'assets' / (name + '.lzma')).write_bytes(compressed)
+    # Use Node's built-in encoder, already available for esbuild.
+    compressed = subprocess.run(['node', '-e', """
+        const fs = require('node:fs');
+        const z = require('node:zlib');
+        const source = fs.readFileSync(0);
+        const packed = z.brotliCompressSync(source, {params: {
+            [z.constants.BROTLI_PARAM_QUALITY]: 11,
+            [z.constants.BROTLI_PARAM_LGWIN]: 24,
+        }});
+        if (!z.brotliDecompressSync(packed).equals(source)) throw Error('Brotli round trip failed');
+        fs.writeFileSync(1, packed);
+    """], input=source, stdout=subprocess.PIPE, check=True).stdout
+    (ROOT / 'assets' / (name + '.br')).write_bytes(compressed)
     manifest['assets'][name] = {'sourceBytes': len(source), 'compressedBytes': len(compressed),
                               'sha256': hashlib.sha256(compressed).hexdigest()}
     print(f'{name}: {len(source):,} -> {len(compressed):,} bytes', flush=True)

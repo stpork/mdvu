@@ -112,11 +112,12 @@ enum VaultScanner {
     }
 
     static func isSupported(url: URL) -> Bool {
-        MarkdownDocument.isMarkdown(url: url)
+        MarkdownDocument.isSupported(url: url)
     }
 
-    static func scanFiles(in directory: URL, isCancelled: () -> Bool = { false }) -> [URL] {
-        var files: [URL] = []
+    static func scanFiles(in directory: URL, limit: Int = 5000, isCancelled: () -> Bool = { false }) -> [URL] {
+        var markdown: [URL] = []
+        var diagrams: [URL] = []
         if let iterator = FileManager.default.enumerator(
             at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
@@ -128,14 +129,19 @@ enum VaultScanner {
                     if ignoredDirectoryNames.contains(url.lastPathComponent) || values?.isSymbolicLink == true {
                         iterator.skipDescendants()
                     }
-                } else if isSupported(url: url) {
-                    files.append(url.standardizedFileURL)
-                    if files.count == 5000 { break }
+                } else if values?.isSymbolicLink != true {
+                    if MarkdownDocument.isMarkdown(url: url) {
+                        markdown.append(url.standardizedFileURL)
+                        if markdown.count == limit { break }
+                    } else if diagrams.count < limit, isSupported(url: url) {
+                        diagrams.append(url.standardizedFileURL)
+                    }
                 }
             }
         }
-        files.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-        return files
+        return (markdown + diagrams.prefix(limit - markdown.count)).sorted {
+            $0.path.localizedStandardCompare($1.path) == .orderedAscending
+        }
     }
 
     static func scanChildren(of parent: VaultItem) -> [VaultItem] {
@@ -156,7 +162,7 @@ enum VaultScanner {
             if ignoredDirectoryNames.contains(name) { continue }
 
             let resourceValues = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey])
-            if resourceValues?.isPackage == true { continue }
+            if resourceValues?.isPackage == true || resourceValues?.isSymbolicLink == true { continue }
             let isDir: Bool
             if let isDirectory = resourceValues?.isDirectory {
                 isDir = isDirectory
@@ -167,7 +173,6 @@ enum VaultScanner {
             }
 
             if isDir {
-                if resourceValues?.isSymbolicLink == true { continue }
                 dirs.append(VaultItem(url: url, isDirectory: true, parent: parent))
             } else if isSupported(url: url) {
                 files.append(VaultItem(url: url, isDirectory: false, parent: parent))
@@ -366,7 +371,7 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
                     self.reloadOutline()
                     if let selectedURL = self.selectedURL { self.selectDocument(url: selectedURL) }
                 }
-                firstFile?(files.first)
+                firstFile?(files.first(where: MarkdownDocument.isMarkdown) ?? files.first)
             }
         }
         scanOperation = operation

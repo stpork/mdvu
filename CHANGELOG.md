@@ -4,6 +4,38 @@ All notable changes to **mdvu** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-05
+
+### Added
+
+- Open, drop and export standalone Mermaid (`.mmd`, `.mermaid`), ZenUML (`.zenuml`), PlantUML (`.puml`, `.plantuml`, `.pu`, `.iuml`, `.wsd`) and Graphviz (`.dot`, `.gv`) sources. The navigator, Finder and Windows **Open with** recognize these files.
+- Render `dot` and `graphviz` Markdown fences and PlantUML `@startdot` blocks with the embedded Graphviz 16.1.0 engine. Include built-in PlantUML themes. Verify Chen ER, Creole and the other examples in the [80-example diagram gallery](https://stpork.github.io/mdvu/diagrams/).
+
+### Changed
+
+- Update the offline stack to Mermaid 12.4.1, ZenUML Core 4.15.2, ELK 0.12.2, PlantUML Core 1.2026.10 and Viz.js 3.31.0. Pin Marked 18.4.0 and DOMPurify 3.5.1. Keep KaTeX 0.19.1 for Markdown math.
+- Compress the offline engines with Brotli. macOS uses the system decoder and shares one compressed copy across both architectures in universal packages. Windows embeds the compressed assets and uses the Rust decoder. Runtime changes invalidate cached SVGs.
+- Update reader Find to Unicode 18.0.0 simple case folding. Update Windows native dependencies, including Tao 0.38.0, Wry 0.58.2, notify 9.0.0 and rfd 0.18.0. Package the dual-scope MSI with WiX 7.0.1.
+
+### Fixed
+
+- Preserve multiline HTML-like labels in DOT and render PlantUML DOT blocks with comments around the directive. Report unavailable standalone PlantUML math and LaTeX typesetting as an error.
+- Keep Windows file-read errors visible when a standalone diagram cannot be opened.
+- Preserve Markdown priority when opening folders that also contain diagram sources. Build the Windows MSI when Cargo writes its artifacts outside the checkout.
+- Keep automatic folder opening within the selected directory. Verify and extract WiX from its pinned installer for each Windows package build.
+
+### If macOS blocks MDVu
+
+Verify the downloaded DMG or ZIP against its published SHA-256, then move `mdvu.app` to Applications. If macOS cannot verify the developer, try opening MDVu and choose **System Settings → Privacy & Security → Open Anyway**. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
+
+You can also remove the quarantine attribute from this verified copy in Terminal, then open MDVu again. For a home-folder installation, replace the path with `"$HOME/Applications/mdvu.app"`.
+
+```sh
+xattr -dr com.apple.quarantine /Applications/mdvu.app
+```
+
+If macOS reports malware or a damaged app after verification, discard that copy and download the installer again.
+
 ## [0.5.3] - 2026-10-30
 
 ### Changed
