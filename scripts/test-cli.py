@@ -52,10 +52,12 @@ class NativeCLI(unittest.TestCase):
                 with self.subTest(extension=extension):
                     html = self.run_cli("\ufeff" + source, "--stdout", extension=extension.upper())
                     renderer = "mermaid" if language in {"mermaid", "zenuml"} else "plantuml"
-                    self.assertIn(f'data-renderer="{renderer}"', html)
+                    article = html.split('<article>')[1].split('</article>')[0]
+                    self.assertIn(f'data-renderer="{renderer}"', article)
         html = self.run_cli("flowchart LR\nA --> B", "--stdout", "--no-mermaid", extension="mmd")
-        self.assertIn('class="language-mermaid"', html)
-        self.assertNotIn('data-renderer=', html)
+        article = html.split('<article>')[1].split('</article>')[0]
+        self.assertIn('class="language-mermaid"', article)
+        self.assertNotIn('data-renderer=', article)
     def test_diagram_option_and_selective_standalone(self):
         source = '```mermaid\ngraph TD\nA-->B\n```'
         html = self.run_cli(source, '--stdout', '--standalone', '--no-mermaid')
