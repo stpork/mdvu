@@ -33,8 +33,8 @@ Read Markdown, diagrams and math in a compact native app for Mac and Windows. Th
 * **Responsive Reading**: Diagram execution uses a separate renderer so scrolling and zoom can continue while a diagram is being generated. Native fixture tests measure cold interaction latency and process memory.
 * **Unified Markdown Engine**: High-throughput `pulldown-cmark` parser with CommonMark parsing, GFM extensions and security tagfiltering.
 * **Rich Markdown Dialects & Extensions**: Native support for **GitHub GFM**, **Obsidian** (callouts `[!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!DANGER]`, wiki-links `[[target|label]]`, and embeds `![[image.png]]`), **MkDocs** (`!!!`, `???`, `???+`), **Docusaurus / VuePress** (`:::note` containers), **CriticMarkup** (`{++add++}`, `{--del--}`, `{~~old~>new~~}`, `{==mark==}`, `{>>comment<<}`), **Subscript & Superscript** (`~sub~`, `^sup^`, `^^underline^^`), and **GitLab TOC** (`[[_TOC_]]`).
-* **Native Math Formulas (LaTeX / KaTeX)**: Full offline rendering for inline (`$...$`) and display (`$$...$$` or ````math```` blocks) mathematical formulas via an LZMA-compressed KaTeX engine (~64 KB) and native MathML Core rendering with dark/light mode integration and zero font downloads.
-* **Offline Diagrams (Mermaid, ZenUML & PlantUML)**: Bundled **Mermaid 12.4.1**, **ZenUML Core 4.15.2** (plugin 1.0.1), **ELK 0.12.2**, and **PlantUML Core 1.2026.10** + **Viz.js 3.31.0** (Graphviz 16.1.0) with **LZMA Ultra** compression. Renders 100% offline with zero Java requirement, independent lazy loading, isolated native diagram execution, and runtime-aware disk caching.
+* **Native Math Formulas (LaTeX / KaTeX)**: Full offline rendering for inline (`$...$`) and display (`$$...$$` or ````math```` blocks) mathematical formulas via a Brotli-compressed KaTeX engine (~63 KB) and native MathML Core rendering with dark/light mode integration and zero font downloads.
+* **Offline Diagrams (Mermaid, ZenUML & PlantUML)**: Bundled **Mermaid 12.4.1**, **ZenUML Core 4.15.2** (plugin 1.0.1), **ELK 0.12.2**, and **PlantUML Core 1.2026.10** + **Viz.js 3.31.0** (Graphviz 16.1.0) with **Brotli** compression. Renders 100% offline with zero Java requirement, independent lazy loading, isolated native diagram execution, and runtime-aware disk caching.
 * **Native Zoom & Window Management**:
   * macOS: Trackpad pinch-to-zoom (`.magnify`), smart magnify (`.smartMagnify`), compound toolbar control (`[-][ 100% ][+]`), magnetic $\pm 2.5\%$ snapping, native titlebar behavior, and 3-pane split view with Vault Navigator (`⌥⌘D`).
   * Windows: DWM Windows 11 immersive dark mode titlebars, native menus, a WebView2 reader toolbar and sidebars, and a live atomic-save file watcher (`notify`).
@@ -312,7 +312,7 @@ mdvu --snapshot output.png README.md
 
 ### 📊 Offline Diagram Rendering (Mermaid, ZenUML & PlantUML)
 
-`mdvu` bundles fully offline rendering engines compressed with **LZMA Ultra** for maximum storage efficiency:
+`mdvu` bundles fully offline rendering engines compressed with **Brotli** (quality 11, window 24).
 
 * **Mermaid 12.4.1**:
   * **Core Grammars**: `flowchart`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gitGraph`, `gantt`, `pie`, `mindmap`, `quadrantChart`, `requirementDiagram`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`.
@@ -332,10 +332,10 @@ mdvu --snapshot output.png README.md
 * **Isolated Diagram Execution**:
   * Native builds generate diagrams in a separate renderer and attach SVGs near the reading viewport. The renderer is released after inactivity; a bounded queue and cache limit retained work.
 * **On-Demand Lazy Decompression**:
-  * Documents without diagrams do not load the diagram engines; their LZMA archives remain compressed.
+  * Documents without diagrams do not load the diagram engines; their Brotli archives remain compressed.
   * macOS release bundles store compressed runtimes once in `Contents/Resources`, shared by both CPU architectures. Windows embeds them in the executable.
-  * Documents with only Mermaid diagrams decompress only `mermaid.lzma` (1.39 MiB).
-  * Documents with only PlantUML diagrams decompress only `plantuml.lzma` (1.17 MiB, including C4 and ArchiMate).
+  * Documents with only Mermaid diagrams decompress only `mermaid.br` (1.39 MiB).
+  * Documents with only PlantUML diagrams decompress only `plantuml.br` (1.17 MiB, including C4 and ArchiMate).
 * **Runtime-aware SVG Disk Cache**:
   * SVGs are cached to `~/Library/Caches/mdvu/diagrams` on macOS and `%LOCALAPPDATA%\mdvu\Caches\diagrams` on Windows; `MDVU_CACHE_DIR` overrides the directory. Keys cover renderer, source, theme, app version and the locked runtime manifest.
   * Renders once; subsequent loads reuse cached SVG and bypass diagram generation.
@@ -415,7 +415,7 @@ mdvu --snapshot output.png README.md
 ### Third-Party Software & Licenses
 * [pulldown-cmark](https://github.com/raphlinus/pulldown-cmark) — MIT / Apache-2.0 (c) Raph Levien and pulldown-cmark contributors.
 * [wry](https://github.com/tauri-apps/wry) & [tao](https://github.com/tauri-apps/tao) — MIT / Apache-2.0 (c) The Tauri Programme within The Commons Conservancy.
-* [lzma-rust2](https://github.com/hasenbanck/lzma-rust2) — Apache-2.0.
+* [brotli-decompressor](https://github.com/dropbox/rust-brotli-decompressor) and its allocators — BSD-3-Clause, © Dropbox, Inc.
 * [Mermaid.js 12.4.1](https://github.com/mermaid-js/mermaid) — MIT (c) Knut Sveidqvist and Mermaid Contributors.
 * [ZenUML Plugin 1.0.1](https://github.com/mermaid-js/mermaid-zenuml) — MIT (c) Mermaid Contributors.
 * [PlantUML Core 1.2026.10](https://github.com/plantuml/plantuml) — MIT (c) PlantUML Team.

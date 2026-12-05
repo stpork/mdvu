@@ -1,7 +1,6 @@
 """Verify that shipped offline runtimes match the reviewed dependency manifest."""
 import hashlib
 import json
-import lzma
 import subprocess
 from pathlib import Path
 import unittest
@@ -39,11 +38,14 @@ class RendererAssetsTests(unittest.TestCase):
                 self.assertEqual(package['version'], overrides[name], path)
         for name, expected in manifest['assets'].items():
             with self.subTest(asset=name):
-                compressed = (ROOT / 'assets' / (name + '.lzma')).read_bytes()
+                compressed = (ROOT / 'assets' / (name + '.br')).read_bytes()
                 self.assertEqual(len(compressed), expected['compressedBytes'])
                 self.assertEqual(hashlib.sha256(compressed).hexdigest(), expected['sha256'])
-                self.assertEqual(compressed[:5], bytes.fromhex('5d00000004'))
-                source = lzma.decompress(compressed)
+                source = subprocess.run(
+                    ['node', '-e', "const fs = require('node:fs'); "
+                     "fs.writeFileSync(1, require('node:zlib').brotliDecompressSync(fs.readFileSync(0)))"],
+                    input=compressed, stdout=subprocess.PIPE, check=True,
+                ).stdout
                 self.assertEqual(len(source), expected['sourceBytes'])
                 self.assertNotIn(b'\x00', source)
 
