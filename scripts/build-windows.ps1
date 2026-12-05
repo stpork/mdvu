@@ -82,7 +82,7 @@ Write-Host "==> Building Windows MSI installer: $MsiPath" -ForegroundColor Cyan
 # Administrative extraction does not install WiX or require a global .NET tool.
 $WixCache = (New-Item -ItemType Directory -Force -Path 'target').FullName
 $WixMsi = Join-Path $WixCache 'wix-cli-7.0.1-x64.msi'
-$WixStage = (New-Item -ItemType Directory -Path (Join-Path $WixCache ('wix-7.0.1-' + [Guid]::NewGuid().ToString('N')))).FullName
+$WixStage = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('mdvu-wix-' + [IO.Path]::GetRandomFileName()))).FullName
 try {
     $WixInput = Join-Path $WixStage 'wix-cli-x64.msi'
     if (Test-Path -LiteralPath $WixMsi -PathType Leaf) {
@@ -97,8 +97,9 @@ try {
         Copy-Item -LiteralPath $WixInput -Destination $WixMsi
     }
     $WixRoot = Join-Path $WixStage 'extracted'
-    $Extract = Start-Process msiexec.exe -ArgumentList "/a `"$WixInput`" /qn TARGETDIR=`"$WixRoot`"" -Wait -PassThru
-    if ($Extract.ExitCode -ne 0) { throw "WiX extraction failed: $($Extract.ExitCode)" }
+    $WixLog = Join-Path $WixCache 'wix-7.0.1-extract.log'
+    $Extract = Start-Process msiexec.exe -ArgumentList "/a `"$WixInput`" /qn TARGETDIR=`"$WixRoot`" /L*v `"$WixLog`"" -Wait -PassThru
+    if ($Extract.ExitCode -ne 0) { throw "WiX extraction failed: $($Extract.ExitCode). See $WixLog" }
     $WixExe = Join-Path $WixRoot 'PFiles64\WiX Toolset v7.0\bin\wix.exe'
     $WixUI = Join-Path $WixRoot 'CFiles64\WixToolset\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll'
     & $WixExe build -acceptEula wix7 -arch x64 -ext $WixUI -culture en-US -d "Version=$Version" -d "DistDir=$DistDir" -pdbtype none -o $MsiPath packaging/windows/mdvu.wxs
