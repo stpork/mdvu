@@ -9,16 +9,19 @@ parser.add_argument('--fixture', action='append', help='Fixture path relative to
 parser.add_argument('--fixture-root', default='tests/fixtures', help='Directory containing the selected fixtures')
 parser.add_argument('--audit-script', help='Use a specific content audit instead of the UI control matrix')
 parser.add_argument('--fail-fast', action='store_true', help='Run the largest fixture first and stop on failure')
-parser.add_argument('--timer-only', action='store_true', help='CI correctness checks without animation-frame performance claims')
+parser.add_argument('--timer-only', action='store_true', help='CI correctness checks without screenshots or frame timing')
+parser.add_argument('--snapshots', action='store_true', help='Also capture screenshots in timer mode (requires an unlocked screen)')
 parser.add_argument('--warm-passes', type=int, default=1, choices=range(1,21), help='Repeat scrolling to separate first-use layout from steady warm frames')
 parser.add_argument('--controls', choices=['representative','all','none'], default='representative', help='Full UI matrix on representative documents, every fixture, or none')
 parser.add_argument('--resume', action='store_true', help='Preserve passed fixtures from the same executable and Rust library')
 args = parser.parse_args()
+report_only = args.timer_only and not args.snapshots
 os.chdir(root)
 output = pathlib.Path(args.output).resolve(); output.mkdir(parents=True, exist_ok=True)
 binary = pathlib.Path(args.binary).resolve()
 fixture_root = pathlib.Path(args.fixture_root).resolve()
 fixtures = [fixture_root/name for name in args.fixture] if args.fixture else sorted(fixture_root.rglob('*.md'))
+if not fixtures: parser.error("No Markdown fixtures selected")
 if args.fail_fast: fixtures.sort(key=lambda path: -path.stat().st_size)
 class RUsage(ctypes.Structure):
     _fields_ = [('uuid',ctypes.c_uint8*16)] + [(name,ctypes.c_uint64) for name in ('user','system','idle','interrupt','pageins','wired','resident','footprint','start','exit','childUser','childSystem','childIdle','childInterrupt','childPageins','childElapsed','diskRead','diskWrite')]
@@ -44,16 +47,40 @@ ui_source=f'window.__mdvuWarmPasses={args.warm_passes};\n'+(root/'tests/ui/check
 if args.audit_script:
     ui_source = (root/'assets/diagram-output.js').read_text()+'\n'+pathlib.Path(args.audit_script).read_text()
 if args.timer_only:
-    ui_source="window.__mdvuTimingMode='timer';window.requestAnimationFrame=callback=>setTimeout(()=>callback(performance.now()),16);\n"+ui_source
+    ui_source="""window.__mdvuTimingMode='timer';
+(() => {
+    let next = 0, pending = false;
+    const callbacks = new Map();
+    window.requestAnimationFrame = callback => {
+        callbacks.set(++next, callback);
+        if (!pending) {
+            pending = true;
+            window.webkit.messageHandlers.uiControl.postMessage('auditFrame');
+        }
+        return next;
+    };
+    window.cancelAnimationFrame = id => callbacks.delete(id);
+    window.__mdvuAuditFrame = () => {
+        pending = false;
+        const now = performance.now();
+        for (const id of [...callbacks.keys()]) {
+            const callback = callbacks.get(id);
+            callbacks.delete(id);
+            if (callback) callback(now);
+        }
+    };
+})();
+""" + ui_source
 results = {'binary':str(binary),'binarySha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'fixtureRoot':str(fixture_root),'macOS':platform.mac_ver()[0],'machine':platform.machine(),'warmPasses':args.warm_passes,'fixtures':[], 'memoryNote':'App RSS is sampled directly. WebKit RSS includes only processes newly created during this isolated fixture run; XPC services may have parent PID 1. Shared pages can be counted more than once.'}
 core = binary.parent.parent/'Frameworks/libmdvu_core.dylib'
 results['coreSha256'] = hashlib.sha256(core.read_bytes()).hexdigest() if core.exists() else None
 results['runtimeManifest'] = json.loads((root/'scripts/runtime-assets/manifest.json').read_text())
 results['auditSha256'] = hashlib.sha256(ui_source.encode()).hexdigest()
 results['controls'] = args.controls
+results['reportOnly'] = report_only
 if args.resume and (output/'results.json').exists():
     previous = json.loads((output/'results.json').read_text())
-    if any(previous.get(key) != results[key] for key in ('binarySha256','coreSha256','runtimeManifest','warmPasses','auditSha256','controls','fixtureRoot')):
+    if any(previous.get(key) != results[key] for key in ('binarySha256','coreSha256','runtimeManifest','warmPasses','auditSha256','controls','fixtureRoot','reportOnly')):
         raise SystemExit('Cannot resume: build or benchmark settings changed')
     results['fixtures'] = [item for item in previous['fixtures'] if item['passed'] and item.get('fixtureSha256') == hashlib.sha256((fixture_root/item['fixture']).read_bytes()).hexdigest()]
 for fixture in fixtures:
@@ -71,6 +98,7 @@ for fixture in fixtures:
     cache = output/(stem+'-cache')
     if cache.exists(): shutil.rmtree(cache)
     env = dict(os.environ, MDVU_PROFILE='1', MDVU_CACHE_DIR=str(cache), MDVU_UI_SCRIPT=str(check_script), MDVU_UI_RESULT_FILE=str(diagnostic))
+    env['MDVU_UI_REPORT_ONLY'] = '1' if report_only else '0'
     samples = []
     with (output/(stem+'-stderr.log')).open('w') as log:
         process = subprocess.Popen([str(binary),'--theme','light','--snapshot',str(image),str(fixture)], stdout=log, stderr=log, env=env)
@@ -88,7 +116,7 @@ for fixture in fixtures:
     ui = json.loads(diagnostic.read_text()) if diagnostic.exists() else None
     profile = (output/(stem+'-stderr.log')).read_text()
     phases = {name:float(value) for name,value in re.findall(r'mdvu.profile\s+(\S+)\s+[\d.]+ ms\s+total\s+([\d.]+) ms',profile)}
-    result = {'fixture':name,'fixtureSha256':hashlib.sha256(fixture.read_bytes()).hexdigest(),'bytes':fixture.stat().st_size,'exit':process.returncode,'elapsedMs':(time.perf_counter()-start)*1000,'phases':phases,'ui':ui,'screenshot':str(image) if image.exists() else None,'samples':samples,'passed':process.returncode==0 and image.exists() and bool(ui and ui.get('passed'))}
+    result = {'fixture':name,'fixtureSha256':hashlib.sha256(fixture.read_bytes()).hexdigest(),'bytes':fixture.stat().st_size,'exit':process.returncode,'elapsedMs':(time.perf_counter()-start)*1000,'phases':phases,'ui':ui,'screenshot':str(image) if image.exists() else None,'samples':samples,'passed':process.returncode==0 and (report_only or image.exists()) and bool(ui and ui.get('passed'))}
     results['fixtures'].append(result)
     (output/'results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
     if samples:

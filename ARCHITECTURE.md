@@ -55,8 +55,8 @@ The core repository logic lives in `src/core` and is shared across all frontends
 
 ### C. Embedded Offline Diagram & Math Engines
 All engine assets use **Brotli** (quality 11, window 24). Windows and default Cargo builds embed them in the core. Packaged macOS release builds use `bundle-assets` and keep one copy in `Contents/Resources`, shared by the ARM and Intel code slices:
-* **Mermaid 12.4.1 + ZenUML Core 4.15.2 + ELK 0.12.2** (`mermaid.br`, ~1.39 MiB): Sequence, flowchart, class, state, ER, Gantt, mindmap, C4, architecture, and ZenUML sequence diagrams.
-* **PlantUML Core 1.2026.10 + Viz.js 3.31.0** (`plantuml.br`, ~1.18 MiB): Offline TeaVM/Viz.js execution with Graphviz 16.1.0, bundled PlantUML themes, C4-PlantUML 2.14.0 and ArchiMate 3.2.2. PlantUML and direct DOT share the same Viz.js instance.
+* **Mermaid 12.4.1 + ZenUML Core 4.17.1 + ELK 0.12.2** (`mermaid.br`, ~1.39 MiB): Sequence, flowchart, class, state, ER, Gantt, mindmap, C4, architecture, and ZenUML sequence diagrams.
+* **PlantUML Core 1.2026.10 + Viz.js 3.32.0** (`plantuml.br`, ~1.18 MiB): Offline TeaVM/Viz.js execution with Graphviz 16.1.3, bundled PlantUML themes, C4-PlantUML 2.14.0 and ArchiMate 3.2.2. PlantUML and direct DOT share the same Viz.js instance.
 * **KaTeX 0.19.1 MathML Engine** (`katex.br`, ~62 KiB): Converts LaTeX input to MathML that the reader's browser engine lays out.
 * **Deterministic Diagram Caching**: Four domain-separated 64-bit hashes (`compute_diagram_cache_key`) distinguish source, theme, application version and the locked runtime manifest, including asset hashes. Updating an engine invalidates old SVG cache entries.
 * **Runtime startup**: decode concurrently with native worker creation, then inject the direct runtime source and first job in one call. macOS uses the system libcompression Brotli decoder. Windows and Linux builds of the core use `brotli-decompressor` 6.4.2. Both decoders bound output to the expected length plus one byte and require the decoded length recorded in the manifest. Repository checks validate the compressed file hashes. Standalone HTML embeds only the needed engines through an escaped loader.
@@ -128,7 +128,7 @@ The Windows frontend is a lightweight standalone binary leveraging native Win32 
 
 Each platform uses the same frontend executable for GUI and CLI. The macOS bundle also contains the Rust shared library and resources; Windows links the core into its executable:
 * **Interactive Mode (GUI)**: Finder, Explorer and CLI invocations such as `mdvu document.md` or `mdvu diagram.puml` open the native reader. The supported [diagram extensions](README.md#offline-diagrams) participate in platform file registration, Open dialogs, drag and drop, local links and the file navigator.
-* **Headless Mode (CLI)**: `-o`, `--stdout`, `--toc`, stdin `-` or `--benchmark` skip GUI creation and use the shared Rust pipeline. Successful commands exit with code 0; read, render and write failures exit nonzero. `--standalone` is an export modifier, not a headless trigger by itself. macOS `--snapshot` uses an offscreen WebView to capture rendered output.
+* **Headless Mode (CLI)**: `-o`, `--stdout`, `--toc`, stdin `-` or `--benchmark` skip GUI creation and use the shared Rust pipeline. The TOC command collects headings without creating HTML or resolving diagrams. Successful commands exit with code 0 and read, render and write failures exit nonzero. `--standalone` is an export modifier, not a headless trigger by itself. macOS `--snapshot` uses an offscreen WebView to capture rendered output.
 * **Windows Console Integration (`AttachConsole`)**: On Windows, the binary is compiled with `windows_subsystem = "windows"` to ensure clean launches from File Explorer without terminal flashing. When CLI flags are detected, it dynamically calls Win32 `AttachConsole(ATTACH_PARENT_PROCESS)` to pipe standard I/O directly to the caller's console (Windows Terminal, PowerShell, Git Bash, cmd).
 
 ```sh
@@ -159,7 +159,7 @@ mdvu document.md --toc
 
 ### B. Windows
 * **PowerShell**: `.\build.ps1` (or `.\scripts\build-windows.ps1`):
-  * `.\build.ps1`: Builds release and packages the Windows x64 MSI, portable ZIP, SHA-256 sidecars and package-manager submission templates. Only the release executable returned by Cargo and its matching WebView2 loader are packaged.
+  * `.\build.ps1`: Builds release and packages the Windows x64 MSI, portable ZIP, SHA-256 sidecars and package-manager submission templates. MSVC packages use static CRT and WebView2 loader linkage. GNU packages include the matching loader DLL. CI checks the MSVC imports.
   * `.\build.ps1 test`: Runs Rust workspace test suite.
   * `.\build.ps1 release`: Compiles optimized release binaries.
 * **Command Prompt**: `build.cmd` (`build.cmd`, `build.cmd release`, `build.cmd test`).

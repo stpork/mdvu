@@ -4,8 +4,8 @@
   "dependencies": {
     "@mermaid-js/mermaid-zenuml": "1.0.1",
     "@plantuml/core": "1.2026.10",
-    "@viz-js/viz": "3.31.0",
-    "@zenuml/core": "4.15.2",
+    "@viz-js/viz": "3.32.0",
+    "@zenuml/core": "4.17.1",
     "elkjs": "0.12.2",
     "esbuild": "0.28.2",
     "katex": "0.19.1",
@@ -15,7 +15,7 @@
     "@zenuml/core": "$@zenuml/core",
     "elkjs": "$elkjs",
     "katex": "$katex",
-    "marked": "18.4.0",
+    "marked": "18.4.1",
     "dompurify": "3.5.1"
   }
 }

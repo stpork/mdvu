@@ -8,16 +8,30 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 
 Write-Host "==> Building MDVu Windows ($Configuration)..." -ForegroundColor Cyan
 
-$BuildArgs = @('build', '--message-format=json-render-diagnostics', '-p', 'mdvu-windows', '--bin', 'mdvu')
+$Target = $env:CARGO_BUILD_TARGET
+if (-not $Target) { $Target = ((rustc -vV | Select-String '^host: ').Line -replace '^host: ', '').Trim() }
+if ($Target -notin @('x86_64-pc-windows-msvc', 'x86_64-pc-windows-gnu')) {
+    throw "Windows x64 packaging requires an x86_64 Windows target, got $Target"
+}
+$DynamicLoader = $Target -eq 'x86_64-pc-windows-gnu'
+$BuildArgs = @('build', '--locked', '--target', $Target, '--message-format=json-render-diagnostics', '-p', 'mdvu-windows', '--bin', 'mdvu')
 if ($Configuration -eq "release") { $BuildArgs += '--release' }
 $PreviousErrorAction = $ErrorActionPreference
+$PreviousFlags = $env:RUSTFLAGS
 try {
+    if (-not $DynamicLoader) {
+        # An explicit target keeps CRT flags off host build scripts and proc macros.
+        $env:RUSTFLAGS = "$PreviousFlags -C target-feature=+crt-static".Trim()
+    }
     # Windows PowerShell 5 treats redirected native stderr as ErrorRecords.
     # Cargo writes successful progress there; its exit code determines failure.
     $ErrorActionPreference = 'Continue'
     $BuildMessages = & cargo @BuildArgs
     $BuildExitCode = $LASTEXITCODE
-} finally { $ErrorActionPreference = $PreviousErrorAction }
+} finally {
+    $ErrorActionPreference = $PreviousErrorAction
+    $env:RUSTFLAGS = $PreviousFlags
+}
 if ($BuildExitCode -ne 0) { throw "cargo build failed with exit code $BuildExitCode" }
 $ExeSource = $BuildMessages | ForEach-Object { $_ | ConvertFrom-Json } |
     Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'mdvu' -and $_.executable } |
@@ -41,14 +55,13 @@ if ($ExeSource) {
     throw "Binary mdvu.exe not found in target directories"
 }
 
-# Copy WebView2Loader.dll (required by GNU/MinGW targets, helpful for MSVC)
-$LoaderDll = Get-ChildItem -Path (Join-Path (Split-Path $ExeSource -Parent) "build") -Recurse -Filter "WebView2Loader.dll" -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -like "*x64*WebView2Loader.dll" } |
-    Select-Object -First 1
-if (-not $LoaderDll) { throw "WebView2Loader.dll is missing from the Cargo build output" }
-if ($LoaderDll) {
+# webview2-com-sys links WebView2LoaderStatic on MSVC.
+if ($DynamicLoader) {
+    $LoaderDll = Get-ChildItem -Path (Join-Path (Split-Path $ExeSource -Parent) "build") -Recurse -Filter "WebView2Loader.dll" -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -like "*x64*WebView2Loader.dll" } |
+        Select-Object -First 1
+    if (-not $LoaderDll) { throw "WebView2Loader.dll is missing from the Cargo build output" }
     Copy-Item $LoaderDll.FullName (Join-Path $DistDir "WebView2Loader.dll") -Force
-    Write-Host "  [OK] Copied $($LoaderDll.Name) -> WebView2Loader.dll" -ForegroundColor Green
 }
 
 Copy-Item "README.md" (Join-Path $DistDir "README.txt") -Force
@@ -62,7 +75,9 @@ $Version = (Get-Content "version.txt").Trim()
 $ZipPath = "dist/mdvu-$Version-windows-x86_64.zip"
 Write-Host "==> Creating portable release archive: $ZipPath" -ForegroundColor Cyan
 
-$ArchiveFiles = @('mdvu.exe','WebView2Loader.dll','README.txt','LICENSE.txt') | ForEach-Object { Get-Item (Join-Path $DistDir $_) }
+$ArchiveNames = @('mdvu.exe','README.txt','LICENSE.txt')
+if ($DynamicLoader) { $ArchiveNames += 'WebView2Loader.dll' }
+$ArchiveFiles = $ArchiveNames | ForEach-Object { Get-Item (Join-Path $DistDir $_) }
 # SDK DLLs can have a reproducible 1970 timestamp, outside ZIP's 1980..2107 range.
 $ArchiveFiles | Where-Object { $_.LastWriteTime.Year -lt 1980 -or $_.LastWriteTime.Year -gt 2107 } |
     ForEach-Object { $_.LastWriteTime = [datetime]'1980-01-01' }
@@ -102,7 +117,7 @@ try {
     if ($Extract.ExitCode -ne 0) { throw "WiX extraction failed: $($Extract.ExitCode). See $WixLog" }
     $WixExe = Join-Path $WixRoot 'PFiles64\WiX Toolset v7.0\bin\wix.exe'
     $WixUI = Join-Path $WixRoot 'CFiles64\WixToolset\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll'
-    & $WixExe build -acceptEula wix7 -arch x64 -ext $WixUI -culture en-US -d "Version=$Version" -d "DistDir=$DistDir" -pdbtype none -o $MsiPath packaging/windows/mdvu.wxs
+    & $WixExe build -acceptEula wix7 -arch x64 -ext $WixUI -culture en-US -d "Version=$Version" -d "DistDir=$DistDir" -d "DynamicLoader=$DynamicLoader" -pdbtype none -o $MsiPath packaging/windows/mdvu.wxs
     if ($LASTEXITCODE -ne 0) { throw "WiX build failed with exit code $LASTEXITCODE" }
 } finally {
     Remove-Item -LiteralPath $WixStage -Recurse -Force

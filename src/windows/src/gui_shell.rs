@@ -864,12 +864,30 @@ pub fn build_gui_html(
   }});
 
   // Fast in-place document update (preserves shell, sidebars, and loaded JS runtimes)
+  const historyPositions = [];
+  let activeHistoryIndex = null, updateSequence = 0, pendingScroll = null;
   window.__mdvuUpdateDocument = (payload) => {{
+    const sequence = ++updateSequence;
     const mainEl = document.getElementById('mdvu-main-content');
     const maxScroll = mainEl ? Math.max(1, mainEl.scrollHeight - mainEl.clientHeight) : 1;
-    const prevRatio = (payload.preserveScroll && mainEl)
-      ? (mainEl.scrollTop / maxScroll)
-      : 0;
+    const prevRatio = mainEl ? mainEl.scrollTop / maxScroll : 0;
+    if (activeHistoryIndex != null && !pendingScroll) {{
+      historyPositions[activeHistoryIndex] = mainEl?.scrollTop ?? 0;
+    }}
+    activeHistoryIndex = payload.historyIndex;
+    if (payload.historyTruncateFrom != null) {{
+      historyPositions.length = Math.min(historyPositions.length, payload.historyTruncateFrom);
+    }}
+    const savedY = payload.historyNavigation ? historyPositions[activeHistoryIndex] : undefined;
+    const position = payload.preserveScroll && activeHistoryIndex != null && pendingScroll?.index === activeHistoryIndex
+      ? pendingScroll
+      : {{
+          index: activeHistoryIndex,
+          y: savedY,
+          fragment: savedY === undefined ? payload.fragment : null,
+          ratio: payload.preserveScroll ? prevRatio : 0,
+        }};
+    pendingScroll = position;
 
     if (payload.baseUrl !== undefined) {{
       let baseEl = document.querySelector('head base');
@@ -904,7 +922,7 @@ pub fn build_gui_html(
     if (payload.currentPath !== undefined) {{
       window.__mdvuCurrentPath = payload.currentPath;
     }}
-    renderVault(window.__mdvuInitialVault, window.__mdvuCurrentPath);
+    if (!payload.preserveScroll || payload.vaultItems) renderVault(window.__mdvuInitialVault, window.__mdvuCurrentPath);
 
     if (payload.canBack !== undefined && payload.canFwd !== undefined) {{
       window.__mdvuUpdateHistory(payload.canBack, payload.canFwd);
@@ -921,11 +939,12 @@ pub fn build_gui_html(
     }}
 
     requestAnimationFrame(() => {{
-      if (payload.fragment && window.__mdvuScrollToFragment) {{
-        window.__mdvuScrollToFragment(payload.fragment, false);
-      }} else if (mainEl) {{
-        const newMax = Math.max(1, mainEl.scrollHeight - mainEl.clientHeight);
-        mainEl.scrollTop = payload.preserveScroll ? (newMax * prevRatio) : 0;
+      if (sequence !== updateSequence) return;
+      pendingScroll = null;
+      if (position.fragment && window.__mdvuScrollToFragment?.(position.fragment, false)) return;
+      if (mainEl) {{
+        const max = Math.max(1, mainEl.scrollHeight - mainEl.clientHeight);
+        mainEl.scrollTo({{top: position.y ?? max * position.ratio, behavior: 'instant'}});
       }}
     }});
   }};

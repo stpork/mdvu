@@ -13,6 +13,21 @@ pub use template::{make_html, make_html_selective};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+fn normalize_source(source: &str) -> std::borrow::Cow<'_, str> {
+    if source.contains('\0') {
+        source.replace('\0', "\u{fffd}").into()
+    } else {
+        source.into()
+    }
+}
+
+/// Parse the same Markdown events as the GUI without generating HTML or reading SVG files.
+pub fn markdown_toc(source: &str, dialect: MarkdownDialect, explicit: bool) -> Vec<TocEntry> {
+    let source = normalize_source(source);
+    let (prepared, _) = MarkdownPipeline::new(dialect, explicit).preprocess_cow(&source);
+    parser::headings_only(&prepared)
+}
+
 /// Renders Markdown into `RenderedDocument` (HTML body, title, TOC, and runtime flags)
 /// without wrapping in a full `<!doctype html>` shell. Ideal for fast in-place WebView updates.
 pub fn render_markdown_body(
@@ -22,15 +37,9 @@ pub fn render_markdown_body(
     theme: &str,
     enable_diagrams: bool,
 ) -> (RenderedDocument, MarkdownDialect) {
-    let normalized;
-    let source = if source.contains('\0') {
-        normalized = source.replace('\0', "\u{fffd}");
-        &normalized
-    } else {
-        source
-    };
+    let source = normalize_source(source);
     let pipeline = MarkdownPipeline::new(dialect, is_dialect_explicit);
-    let (preprocessed, effective_dialect) = pipeline.preprocess_cow(source);
+    let (preprocessed, effective_dialect) = pipeline.preprocess_cow(&source);
     let parser = MarkdownParser::with_options(theme, enable_diagrams);
     let rendered = parser.render(&preprocessed);
     (rendered, effective_dialect)

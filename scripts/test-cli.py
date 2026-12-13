@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -78,6 +79,130 @@ class NativeCLI(unittest.TestCase):
         output = self.root / 'export.html'
         self.run_cli('# Export Åя中文', '-o', str(output))
         self.assertIn('<h1>Export Åя中文</h1>', output.read_text(encoding='utf-8'))
+    def test_export_never_replaces_input_or_its_aliases(self):
+        doc = self.root / "source.md"
+        doc.write_bytes(b"# Original")
+        aliases = [doc, self.root / "hardlink.md"]
+        aliases[1].hardlink_to(doc)
+        if sys.platform == "darwin":
+            alias = self.root / "symbolic.md"
+            alias.symlink_to(doc)
+            aliases.append(alias)
+        for out in aliases:
+            with self.subTest(path=out):
+                result = subprocess.run([BINARY, doc, "-o", out], capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(doc.read_bytes(), b"# Original")
+                self.assertTrue(out.samefile(doc))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows atomic export")
+    def test_export_through_symlink_updates_the_target(self):
+        for existing in (True, False):
+            with self.subTest(existing=existing):
+                target = self.root / f"target-{existing}.html"
+                link = self.root / f"link-{existing}.html"
+                if existing:
+                    target.write_text("Old export", encoding="utf-8")
+                try:
+                    link.symlink_to(target.name)
+                except OSError as error:
+                    if getattr(error, "winerror", None) == 1314:
+                        self.skipTest("This Windows account cannot create symbolic links")
+                    raise
+                result = subprocess.run([BINARY, "-", "-o", link], input=b"# File",
+                                        capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(link.is_symlink())
+                self.assertIn("<h1>File</h1>", target.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows file permissions")
+    def test_export_preserves_existing_output_permissions(self):
+        target = self.root / "protected.html"
+        old_marker = "Previous export."
+        target.write_text(old_marker * 8000, encoding="utf-8")
+        inherited_acl = subprocess.check_output(["icacls", target], timeout=30)
+        subprocess.run(["icacls", target, "/inheritancelevel:d"], check=True,
+                       capture_output=True, timeout=30)
+        # Deny anonymous reads without changing the runner account's access.
+        subprocess.run(["icacls", target, "/deny", "*S-1-5-7:R"], check=True,
+                       capture_output=True, timeout=30)
+        protected_acl = subprocess.check_output(["icacls", target], timeout=30)
+        self.assertNotEqual(protected_acl, inherited_acl)
+
+        self.run_cli("# Private export", "-o", target)
+
+        html = target.read_text(encoding="utf-8")
+        self.assertIn("<h1>Private export</h1>", html)
+        self.assertNotIn(old_marker, html)
+        self.assertEqual(subprocess.check_output(["icacls", target], timeout=30), protected_acl)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows file sharing")
+    def test_export_through_shared_file_handle(self):
+        import msvcrt
+
+        target = self.root / "shared.html"
+        previous_content = b"Previous export."
+        target.write_bytes(previous_content)
+        with target.open("r+b") as shared:
+            msvcrt.locking(shared.fileno(), msvcrt.LK_NBLCK, 1)
+            try:
+                result = subprocess.run([BINARY, "-", "-o", target], input=b"# File",
+                                        capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+            finally:
+                msvcrt.locking(shared.fileno(), msvcrt.LK_UNLCK, 1)
+            self.assertEqual(target.read_bytes(), previous_content)
+            self.run_cli("# Shared export", "-o", target)
+
+        self.assertIn("<h1>Shared export</h1>", target.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows file export")
+    def test_failed_export_leaves_no_temporary_file(self):
+        target = self.root / "output.html"
+        target.mkdir()
+        entries = set(self.root.iterdir())
+        result = subprocess.run([BINARY, "-", "-o", target], input=b"# File",
+                                capture_output=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(target.is_dir())
+        self.assertEqual(set(self.root.iterdir()), entries)
+
+    def test_invalid_export_flags_do_not_open_a_window(self):
+        for flags in [["--typo"], ["--title", "--version"], ["--output"]]:
+            result = subprocess.run([BINARY, "-", "--stdout", *flags], input=b"# File", capture_output=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0, flags)
+
+    @unittest.skipUnless(sys.platform == "darwin", "AppKit snapshots")
+    def test_snapshot_failure_is_visible(self):
+        doc = self.root / "source.md"
+        doc.write_bytes(b"# Original")
+        for out in [doc, self.root / "absent" / "file.png"]:
+            result = subprocess.run([BINARY, doc, "--snapshot", out], capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(result.stderr)
+            self.assertEqual(doc.read_bytes(), b"# Original")
+
+    def test_standalone_skips_cached_engines_and_literal_math(self):
+        cache = self.root / "cache"
+        cache.mkdir()
+        def render(text):
+            result = subprocess.run([BINARY, "-", "--stdout", "-t", "light", "--standalone"],
+                                    input=text.encode(), capture_output=True, timeout=30,
+                                    env={**os.environ, "MDVU_CACHE_DIR": str(cache)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.decode("utf-8")
+        self.assertLess(len(render("\x60math-inline\x60")), 100_000)
+        for kind, source in [("mermaid", "graph TD\nA-->B"), ("dot", "digraph { A -> B }")]:
+            text = f"~~~{kind}\n{source}\n~~~"
+            cold = render(text)
+            self.assertGreater(len(cold), 1_000_000)
+            key = re.search(r'data-cache-key="([a-f0-9]{64})"', cold)[1]
+            (cache / (key + ".svg")).write_text('<svg xmlns="http://www.w3.org/2000/svg"><text>OK</text></svg>')
+            warm = render(text)
+            self.assertIn("<text>OK</text>", warm)
+            self.assertLess(len(warm), 100_000)
+            self.assertGreater(len(render(text + "\n\n" + text.replace("A", "X"))), 1_000_000)
+
     def test_missing_input_fails(self):
         result = subprocess.run([BINARY, str(self.root / 'missing.md'), '--stdout'], capture_output=True, timeout=30)
         self.assertNotEqual(result.returncode, 0)
