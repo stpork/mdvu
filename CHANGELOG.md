@@ -4,6 +4,27 @@ All notable changes to **mdvu** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-14
+
+### Fixed
+
+- Keep each window on its selected document during rapid switches. Back and Forward restore reading positions and anchors, and opening an empty folder clears the previous document.
+- Recover from failed WebKit navigation on macOS and preserve file changes received while a document is loading. Snapshots wait briefly for layout and visible diagrams, report loading failures, and return an error while the screen is locked.
+- Restore the correct history entry on Windows and reload the current document even when other files in the folder keep changing.
+- Preserve Markdown content around YAML front matter, code fences, literal TeX, folded callouts, and inline formatting. Fix heading anchors, search across formatted text, and Obsidian links. Audio, video, and PDF attachments open as links.
+- Prevent HTML export from overwriting its input, including through file aliases. Windows follows output symlinks, preserves existing access controls, and refuses updates when another writer holds a conflicting lock.
+
+### Changed
+
+- Collect CLI `--toc` headings without rendering HTML. Standalone HTML reuses cached diagram SVGs and embeds engines only when the document needs them.
+- Statically link the Windows MSVC runtime and WebView2 loader into the MSI and portable build. The viewer still uses the installed WebView2 Runtime.
+- Update ZenUML Core to 4.17.1, Viz.js to 3.32.0 with Graphviz 16.1.3, and Marked to 18.4.1. Update Serde, serde_json, getrandom, and memchr.
+
+### Validation
+
+- Extend regression coverage for rapid navigation, snapshots, Markdown dialects, export, and native diagram rendering on both platforms.
+- Check the Windows MSI on a clean runner, including installation, launch, and removal in both system and user scopes.
+
 ## [0.6.0] - 2026-12-05
 
 ### Added
