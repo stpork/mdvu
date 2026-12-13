@@ -136,6 +136,26 @@ class NativeCLI(unittest.TestCase):
         self.assertNotIn(old_marker, html)
         self.assertEqual(subprocess.check_output(["icacls", target], timeout=30), protected_acl)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows file sharing")
+    def test_export_through_shared_file_handle(self):
+        import msvcrt
+
+        target = self.root / "shared.html"
+        previous_content = b"Previous export."
+        target.write_bytes(previous_content)
+        with target.open("r+b") as shared:
+            msvcrt.locking(shared.fileno(), msvcrt.LK_NBLCK, 1)
+            try:
+                result = subprocess.run([BINARY, "-", "-o", target], input=b"# File",
+                                        capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+            finally:
+                msvcrt.locking(shared.fileno(), msvcrt.LK_UNLCK, 1)
+            self.assertEqual(target.read_bytes(), previous_content)
+            self.run_cli("# Shared export", "-o", target)
+
+        self.assertIn("<h1>Shared export</h1>", target.read_text(encoding="utf-8"))
+
     @unittest.skipUnless(sys.platform == "win32", "Windows file export")
     def test_failed_export_leaves_no_temporary_file(self):
         target = self.root / "output.html"

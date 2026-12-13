@@ -201,11 +201,6 @@ fn resolve_export_target(mut output: PathBuf) -> io::Result<PathBuf> {
 }
 
 fn export_html(output: PathBuf, input: Option<fs::File>, html: &[u8]) -> io::Result<()> {
-    #[cfg(windows)]
-    use std::os::windows::fs::OpenOptionsExt;
-    #[cfg(windows)]
-    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
-
     let output = resolve_export_target(output)?;
     let parent = output
         .parent()
@@ -213,12 +208,7 @@ fn export_html(output: PathBuf, input: Option<fs::File>, html: &[u8]) -> io::Res
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
 
-    let mut options = fs::OpenOptions::new();
-    options.write(true);
-    #[cfg(windows)]
-    options.share_mode(FILE_SHARE_READ);
-
-    match options.open(&output) {
+    match fs::OpenOptions::new().write(true).open(&output) {
         Ok(file) => {
             // Keep the existing file's Windows security descriptor. Check the
             // opened file before writing, including hard links to the source.
@@ -231,6 +221,8 @@ fn export_html(output: PathBuf, input: Option<fs::File>, html: &[u8]) -> io::Res
                 }
             }
             let file = destination.as_file_mut();
+            // Prevent overlapping writes while allowing compatible open handles.
+            file.try_lock()?;
             file.write_all(html)?;
             file.set_len(html.len() as u64)
         }
