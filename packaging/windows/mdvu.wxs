@@ -198,9 +198,11 @@
                 <File Id="LicenseTxt" Name="LICENSE.txt" Source="$(var.DistDir)\LICENSE.txt" />
             </Component>
 
+            <?if $(var.DynamicLoader) = "True" ?>
             <Component Id="WebView2LoaderDll" Guid="E63B48D1-3467-463C-9C1D-89F12A675304" Bitness="always64">
                 <File Id="WebView2LoaderFile" Name="WebView2Loader.dll" Source="$(var.DistDir)\WebView2Loader.dll" KeyPath="yes" />
             </Component>
+            <?endif?>
         </DirectoryRef>
 
         <DirectoryRef Id="ApplicationProgramsFolder">
@@ -216,7 +218,9 @@
             <ComponentRef Id="PathSystem" />
             <ComponentRef Id="PathUser" />
             <ComponentRef Id="DocumentationFiles" />
+            <?if $(var.DynamicLoader) = "True" ?>
             <ComponentRef Id="WebView2LoaderDll" />
+            <?endif?>
             <ComponentRef Id="ApplicationShortcut" />
         </Feature>
 

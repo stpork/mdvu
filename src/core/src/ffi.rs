@@ -9,6 +9,7 @@ use crate::navigator::DiagramCache;
 use crate::pipeline::MarkdownDialect;
 use crate::template::make_html_selective;
 
+#[derive(Default)]
 pub struct MdvuDocument {
     html: CString,
     body: CString,
@@ -87,6 +88,35 @@ pub unsafe extern "C" fn mdvu_diagram_cache_write(key: *const c_char, svg: *cons
     if let (Some(k), Some(s)) = (c_str_to_rust(key), c_str_to_rust(svg)) {
         DiagramCache::global().write(k, s);
     }
+}
+
+/// Return a document with only its TOC JSON populated. Release it with mdvu_document_free.
+/// # Safety
+/// The source must be readable for source_len bytes. A non-null dialect must be a C string.
+#[no_mangle]
+pub unsafe extern "C" fn mdvu_toc_bytes(
+    source: *const c_char,
+    source_len: usize,
+    dialect: *const c_char,
+    explicit: bool,
+) -> *mut MdvuDocument {
+    let Some(source) = source_bytes(source, source_len) else {
+        return std::ptr::null_mut();
+    };
+    let dialect = c_str_to_rust(dialect)
+        .and_then(MarkdownDialect::from_str_name)
+        .unwrap_or_default();
+    let entries = crate::markdown_toc(source, dialect, explicit);
+    let Some(json) = serde_json::to_vec(&entries)
+        .ok()
+        .and_then(|v| CString::new(v).ok())
+    else {
+        return std::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(MdvuDocument {
+        toc_json: json,
+        ..Default::default()
+    }))
 }
 
 /// Fast path for rendering Markdown body + title + effective dialect without building a full standalone HTML document.

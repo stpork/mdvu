@@ -28,6 +28,7 @@ out+=`<span class="tok-${type}">${esc(part)}</span>`;
 if(last<source.length)out+=esc(source.slice(last));
 el.innerHTML=out;
 };
+const documentGeneration=()=>Number(document.querySelector('meta[name="mdvu-generation"]')?.content);
 let lastTOCKey='';
 const decorateHeadings=()=>{
 const counts=new Map,usedIDs=new Set,entries=[];
@@ -35,10 +36,10 @@ document.querySelectorAll('article h1,article h2,article h3,article h4,article h
 heading.querySelector('.heading-anchor')?.remove();
 const copy=heading.cloneNode(true);copy.querySelectorAll('img[alt]').forEach(img=>img.replaceWith(document.createTextNode(img.alt)));
 const title=copy.textContent.trim();
-let base=title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu,'').trim().replace(/\s+/g,'-')||'section',count=counts.get(base)||0;
 const explicit=!!heading.id&&!heading.dataset.mdvuGeneratedId;
-let id=heading.dataset.mdvuGeneratedId===heading.id?'':heading.id;
-id=id||(count?`${base}-${count}`:base);
+const base=explicit?heading.id:title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu,'').trim().replace(/\s+/g,'-')||'section';
+let count=counts.get(base)||0;
+let id=(count?`${base}-${count}`:base);
 while(usedIDs.has(id)){count++;id=`${base}-${count}`}
 counts.set(base,count+1);usedIDs.add(id);
 heading.id=id;if(!explicit)heading.dataset.mdvuGeneratedId=id;
@@ -58,7 +59,7 @@ heading.prepend(anchor);
 const newKey=JSON.stringify(entries);
 if(newKey!==lastTOCKey){
 lastTOCKey=newKey;
-window.webkit?.messageHandlers?.tableOfContents?.postMessage(entries);
+window.webkit?.messageHandlers?.tableOfContents?.postMessage({generation:documentGeneration(),entries});
 window.__mdvuOnTOC?.(entries);
 }
 };
@@ -304,6 +305,45 @@ pendingNodes.forEach(node=>observer.observe(node));
 };
 window.__mdvuRestoreScroll=()=>{if(window.__mdvuRestore)requestAnimationFrame(()=>scrollTo(0,document.documentElement.scrollHeight*window.__mdvuRestore.ratio))};
 window.__mdvuRenderDiagrams=renderDiagrams;
+window.__mdvuPrepareSnapshot=async()=>{
+await document.fonts?.ready;
+const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+await frame();
+const article=document.querySelector('article');
+if(!article)return;
+const visible=selector=>Array.from(article.querySelectorAll(selector)).filter(node=>
+    node.getClientRects().length&&isElementInViewport(node,0));
+// Local images can move diagrams into the viewport. Keep remote images
+// and unresolved responsive sources on the browser's normal loading schedule.
+const localImages=Array.from(article.querySelectorAll('img')).filter(img=>{
+    const responsive=img.srcset||img.closest('picture');
+    if(responsive&&(img.loading==='lazy'||!img.currentSrc))return false;
+    const source=img.currentSrc||img.src;
+    return /^(file:|data:|blob:)/i.test(source);
+});
+let imageDeadline;
+try{
+    await Promise.race([
+        Promise.all(localImages.map(img=>{
+            if(img.loading==='lazy')img.loading='eager';
+            return img.decode().catch(()=>{});
+        })),
+        new Promise(resolve=>{imageDeadline=setTimeout(resolve,1000)}),
+    ]);
+}finally{
+    clearTimeout(imageDeadline);
+}
+await frame();
+let pending;
+while((pending=visible('.diagram-pending')).length){
+    // Rendering one diagram can move another into the captured area.
+    await Promise.all(pending.map(enqueueDiagram));
+    await frame();
+}
+visible('.diagram-rendered').forEach(mountDiagram);
+await frame();
+await frame();
+};
 const renderMath=()=>{
 if(typeof katex==='undefined'||!katex.render)return;
 const mathNodes=document.querySelectorAll('.math-inline:not(.math-rendered), .math-display:not(.math-rendered)');
@@ -357,8 +397,23 @@ readingAnchor.restore=restore;requestAnimationFrame(schedule);
 };
 window.__mdvuPreserveReadingAnchor=mutate=>{const token=window.__mdvuCaptureReadingAnchor();mutate();window.__mdvuRestoreReadingAnchor(token)};
 const scrollToReadingTarget=(target,offset)=>{revealCodeChunk(target);const token=window.__mdvuCaptureReadingAnchor(target,offset);target.scrollIntoView({block:offset===0?'start':'center',behavior:'instant'});window.__mdvuRestoreReadingAnchor(token)};
-window.__mdvuScrollToFragment=(id,push=true)=>{try{id=decodeURIComponent(id)}catch{}const compact=value=>value.replace(/-/g,''),target=document.getElementById(id)||document.getElementsByName(id)[0]||[...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].find(heading=>compact(heading.id)===compact(id));if(!target)return false;try{(push?history.pushState:history.replaceState).call(history,null,'','#'+encodeURIComponent(id))}catch(e){}scrollToReadingTarget(target,0);if(push&&window.webkit?.messageHandlers?.navigationHistory){window.webkit.messageHandlers.navigationHistory.postMessage({fragment:id})}return true};
-document.addEventListener('click',event=>{const anchor=event.target.closest?.('a[href]'),href=anchor?.getAttribute('href');if(!href?.startsWith('#'))return;let id;try{id=decodeURIComponent(href.slice(1))}catch{id=href.slice(1)}if(window.__mdvuScrollToFragment(id)){event.preventDefault()}});
+window.__mdvuScrollToFragment=(id,push=true)=>{
+try{id=decodeURIComponent(id)}catch{}
+const compact=value=>value.replace(/-/g,'');
+const target=document.getElementById(id)||document.getElementsByName(id)[0]||
+    [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].find(heading=>compact(heading.id)===compact(id));
+if(!target)return false;
+if(push&&window.webkit?.messageHandlers?.navigationHistory){
+window.webkit.messageHandlers.navigationHistory.postMessage({
+    generation:documentGeneration(), fragment:id, previousY:scrollY,
+    previousHeight:Math.max(1,document.documentElement.scrollHeight-innerHeight)
+});
+}
+try{(push?history.pushState:history.replaceState).call(history,null,'','#'+encodeURIComponent(id))}catch{}
+scrollToReadingTarget(target,0);
+return true;
+};
+document.addEventListener('click',event=>{const anchor=event.target.closest?.('a[href]'),href=anchor?.getAttribute('href');if(!href?.startsWith('#'))return;if(href==='#mdvu-toc-panel'&&anchor.closest('.toc-placeholder')){event.preventDefault();window.__mdvuToggleTOC();return}let id;try{id=decodeURIComponent(href.slice(1))}catch{id=href.slice(1)}if(window.__mdvuScrollToFragment(id)){event.preventDefault()}});
 let allMatches=[];let currentIndex=-1;
 // Unicode 18 simple folding (C/S), generated by scripts/update-unicode-case-folding.py.
 /* Unicode case folding license (generated)
@@ -410,7 +465,7 @@ return index<0?c.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'):'(?:'+[...findCaseClasses
 const clearFind=()=>{
 cancelReadingAnchor();
 const parents=new Set;
-allMatches.forEach(m=>{parents.add(m.parentNode);m.replaceWith(...m.childNodes)});
+for(const group of allMatches)for(const m of group){parents.add(m.parentNode);m.replaceWith(...m.childNodes)}
 parents.forEach(p=>p?.normalize());
 allMatches=[];currentIndex=-1;
 document.querySelectorAll('figure.diagram-rendered').forEach(node=>{const record=diagramSVGs.get(node);if(record){record.findActive=false;if(!isElementInViewport(node,diagramRetentionMargin))unmountDiagram(node)}});
@@ -430,59 +485,71 @@ const record=diagramSVGs.get(node);if(!record)return;
 if(record.text===undefined){decode.innerHTML=record.svg.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,'').replace(/<[^>]*>/g,' ');record.text=decode.value}
 pattern.lastIndex=0;if(pattern.test(record.text)){record.findActive=true;mountDiagram(node)}
 });
-const nodes=[];
+// Index contiguous inline text within a block. Each hit may own several
+// marks, so formatting, links and listeners survive both search and clear.
+const groups=[];
 const collect=root=>{
-const walker=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);let node;
+const walker=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
+let node,block=null;
 while(node=walker.nextNode()){
-if(node.nodeType===Node.ELEMENT_NODE){if(node.shadowRoot)collect(node.shadowRoot);continue}
+if(node.nodeType===Node.ELEMENT_NODE){
+if(node.shadowRoot){block=null;collect(node.shadowRoot)}
+if(node.matches('br,hr,img'))block=null;
+continue;
+}
 const p=node.parentElement;
-if(p&&!p.closest('script,style,.find-match,.heading-anchor,.diagram-pending,.diagram-error'))nodes.push(node);
+if(!p||p.closest('script,style,.find-match,.heading-anchor,.diagram-pending,.diagram-error')){block=null;continue}
+const parent=p.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,div,section,summary,pre,blockquote,text')||p;
+if(block!==parent){block=parent;groups.push([])}
+groups[groups.length-1].push(node);
 }
 };
 collect(article);
-const created=[];
-for(const node of nodes){
-const text=node.textContent;
+for(const nodes of groups){
+const text=nodes.length===1?nodes[0].data:nodes.map(n=>n.data).join('');
 pattern.lastIndex=0;
-let match=pattern.exec(text);
-if(!match)continue;
+let hit=pattern.exec(text),offset=0,marks;
+if(!hit)continue;
+for(const node of nodes){
+if(!hit)break;
+const end=offset+node.length;
+if(hit.index<end&&node.length){
 const frag=document.createDocumentFragment();
 let last=0;
-while(match){
-const idx=match.index,len=match[0].length;
-if(idx>last)frag.appendChild(document.createTextNode(text.slice(last,idx)));
+while(hit&&hit.index<end){
+const start=Math.max(hit.index-offset,0),limit=Math.min(hit.index+hit[0].length,end)-offset;
+if(start>last)frag.append(node.data.slice(last,start));
 const mark=node.parentElement.namespaceURI==='http://www.w3.org/2000/svg'?document.createElementNS('http://www.w3.org/2000/svg','tspan'):document.createElement('mark');
 mark.setAttribute('class','find-match');
-mark.textContent=text.slice(idx,idx+len);
-frag.appendChild(mark);
-created.push(mark);
-last=idx+len;
-match=pattern.exec(text);
+mark.textContent=node.data.slice(start,limit);
+frag.append(mark);
+if(hit.index>=offset){marks=[];allMatches.push(marks)}
+marks.push(mark);
+last=limit;
+if(hit.index+hit[0].length>end)break;
+hit=pattern.exec(text);
 }
-if(last<text.length)frag.appendChild(document.createTextNode(text.slice(last)));
+if(last<node.length)frag.append(node.data.slice(last));
 node.replaceWith(frag);
 }
-allMatches=created;
-if(allMatches.length){
-currentIndex=0;
-allMatches[0].classList.add('find-current');
-scrollToReadingTarget(allMatches[0],.5);
+offset=end;
 }
-return{count:allMatches.length,current:allMatches.length?1:0};
+}
+return stepFind(1);
 };
 const stepFind=delta=>{
 if(!allMatches.length)return{count:0,current:0};
-allMatches[currentIndex].classList.remove('find-current');
+allMatches[currentIndex]?.forEach(m=>m.classList.remove('find-current'));
 currentIndex=(currentIndex+delta+allMatches.length)%allMatches.length;
-allMatches[currentIndex].classList.add('find-current');
-scrollToReadingTarget(allMatches[currentIndex],.5);
+allMatches[currentIndex].forEach(m=>m.classList.add('find-current'));
+scrollToReadingTarget(allMatches[currentIndex][0],.5);
 return{count:allMatches.length,current:currentIndex+1};
 };
 window.__mdvuFind={search:searchFind,next:()=>stepFind(1),previous:()=>stepFind(-1),clear:clearFind};
 window.__mdvuToggleTOC=()=>{
 let panel=document.getElementById('mdvu-toc-panel');
 if(panel){panel.classList.toggle('visible');return}
-const headings=document.querySelectorAll('h1,h2,h3,h4,h5,h6');
+const headings=document.querySelectorAll('article h1,article h2,article h3,article h4,article h5,article h6');
 if(!headings.length)return;
 panel=document.createElement('nav');
 panel.id='mdvu-toc-panel';

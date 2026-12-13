@@ -115,17 +115,7 @@ impl MarkdownDocumentDirective {
     }
 
     fn extract_from_front_matter(source: &str) -> Option<MarkdownDialect> {
-        let is_lf = source.starts_with("---\n");
-        let is_crlf = source.starts_with("---\r\n");
-        if !is_lf && !is_crlf {
-            return None;
-        }
-
-        let header_len = if is_crlf { 5 } else { 4 };
-        let separator = if is_crlf { "\r\n---\r\n" } else { "\n---\n" };
-        let end_idx = source[header_len..].find(separator)?;
-        let yaml = &source[header_len..header_len + end_idx];
-
+        let (yaml, _) = front_matter(source, true)?;
         for line in yaml.lines() {
             if let Some((k, v)) = line.split_once(':') {
                 let key = k.trim().to_ascii_lowercase();
@@ -142,6 +132,40 @@ impl MarkdownDocumentDirective {
         }
         None
     }
+}
+
+// Only consume a leading flat mapping. If the opening line is a thematic
+// break, an unsupported YAML construct must not hide a section of the document.
+fn front_matter(source: &str, allow_leading_comments: bool) -> Option<(&str, &str)> {
+    let tail = source
+        .strip_prefix("---\n")
+        .or_else(|| source.strip_prefix("---\r\n"))?;
+    let mut offset = 0;
+    let mut keys = 0;
+    for raw in tail.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        if line == "---" {
+            return (keys > 0).then(|| (&tail[..offset], &tail[offset + raw.len()..]));
+        }
+        // A heading before any fields is more likely a Markdown section.
+        if !allow_leading_comments && keys == 0 && line.starts_with('#') {
+            return None;
+        }
+        if !line.trim().is_empty() && !line.starts_with('#') {
+            let (key, value) = line.split_once(':')?;
+            if key.is_empty()
+                || !key
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                || (!value.is_empty() && !value.starts_with([' ', '\t']))
+            {
+                return None;
+            }
+            keys += 1;
+        }
+        offset += raw.len();
+    }
+    None
 }
 
 pub struct CodeFenceScanner;
@@ -232,14 +256,15 @@ pub struct MarkdownPipeline {
 }
 
 static OBSIDIAN_CALLOUT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?m)^([ \t]*>[ \t]*)\[!([A-Za-z]+)\][+-]?[ \t]*(.*)$"#).unwrap()
+    Regex::new(r#"(?m)^([ \t]*>[ \t]*)\[!([A-Za-z]+)\]([+-]?)[ \t]*(.*)$"#).unwrap()
 });
 static OBSIDIAN_EMBED_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"!\[\[([^\]]+)\]\]"#).unwrap());
-static OBSIDIAN_WIKILINK_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\[\[([^\]|#]+)(#[^\]|]+)?(?:\|([^\]]+))?\]\]"#).unwrap());
+static OBSIDIAN_WIKILINK_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\[\[([^\]|#\r\n]*)(#[^\]|\r\n]+)?(?:\|([^\]]+))?\]\]"#).unwrap()
+});
 static GITLAB_TOC_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?m)^[ \t]*(?:\[\[_TOC_\]\]|\[TOC\])[ \t]*$"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"(?m)^[ \t]*(?:\[\[_TOC_\]\]|\[TOC\])[ \t]*\r?$"#).unwrap());
 static MKDOCS_START_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^([ \t]*)(\!{3}|\?{3}\+|\?{3})[ \t]+([a-zA-Z]+)(?:[ \t]+"([^"\n\r]*)")?[ \t]*$"#)
         .unwrap()
@@ -307,36 +332,24 @@ impl MarkdownPipeline {
     }
 
     fn preprocess_frontmatter(source: &str) -> Cow<'_, str> {
-        let is_lf = source.starts_with("---\n");
-        let is_crlf = source.starts_with("---\r\n");
-        if !is_lf && !is_crlf {
-            return Cow::Borrowed(source);
-        }
-
-        let header_len = if is_crlf { 5 } else { 4 };
-        let separator = if is_crlf { "\r\n---\r\n" } else { "\n---\n" };
-        let Some(end_idx) = source[header_len..].find(separator) else {
+        let Some((yaml, rest)) = front_matter(source, false) else {
             return Cow::Borrowed(source);
         };
-
-        let yaml = &source[header_len..header_len + end_idx];
-        let mut rows = Vec::new();
-        for line in yaml.lines() {
-            if let Some((k, v)) = line.split_once(':') {
-                rows.push(format!("| {} | {} |", k.trim(), v.trim()));
-            }
+        let mut table = String::from("**Document metadata**\n\n| Field | Value |\n|---|---|\n");
+        for (k, v) in yaml
+            .lines()
+            .filter(|s| !s.starts_with('#'))
+            .filter_map(|line| line.split_once(':'))
+        {
+            table.push_str("| ");
+            table.push_str(k);
+            table.push_str(" | ");
+            table.push_str(&v.trim().replace('\\', "\\\\").replace('|', "\\|"));
+            table.push_str(" |\n");
         }
-
-        let rest = &source[header_len + end_idx + separator.len()..];
-        if rows.is_empty() {
-            Cow::Borrowed(rest)
-        } else {
-            Cow::Owned(format!(
-                "**Document metadata**\n\n| Field | Value |\n|---|---|\n{}\n\n{}",
-                rows.join("\n"),
-                rest
-            ))
-        }
+        table.push('\n');
+        table.push_str(rest);
+        Cow::Owned(table)
     }
 
     fn preprocess_gitlab_toc(source: &str) -> Cow<'_, str> {
@@ -348,7 +361,7 @@ impl MarkdownPipeline {
         CodeFenceScanner::process_cow(source, |chunk| {
             GITLAB_TOC_RE.replace_all(
                 chunk,
-                "<p class=\"toc-placeholder\"><a href=\"#table-of-contents\">Table of Contents</a></p>",
+                "<p class=\"toc-placeholder\"><a href=\"#mdvu-toc-panel\">Table of Contents</a></p>",
             )
         })
     }
@@ -384,9 +397,15 @@ impl MarkdownPipeline {
 
         for line in source.lines() {
             let trimmed = line.trim();
+            let candidate = line.trim_start_matches(' ');
+            let fence_line = (line.len() - candidate.len() <= 3 && !candidate.starts_with('\t'))
+                .then(|| candidate.trim_end());
 
             if let Some(ref fence) = active_fence {
-                if trimmed.starts_with(fence) {
+                if fence_line.is_some_and(|candidate| {
+                    candidate.starts_with(fence)
+                        && candidate.bytes().all(|c| c == fence.as_bytes()[0])
+                }) {
                     active_fence = None;
                 }
                 if in_colon_admonition {
@@ -407,9 +426,15 @@ impl MarkdownPipeline {
                 output.push(format!("> {stripped}"));
             } else if in_mkdocs && trimmed.is_empty() {
                 mkdocs_pending_blank_lines += 1;
-            } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                let fence_char = trimmed.chars().next().unwrap();
-                let count = trimmed.chars().take_while(|&c| c == fence_char).count();
+            } else if !in_colon_admonition
+                && (line.starts_with("    ") || line.trim_start_matches(' ').starts_with('\t'))
+            {
+                output.push(line.to_string());
+            } else if let Some(opener) = fence_line
+                .filter(|candidate| candidate.starts_with("```") || candidate.starts_with("~~~"))
+            {
+                let fence_char = opener.chars().next().unwrap();
+                let count = opener.chars().take_while(|&c| c == fence_char).count();
                 active_fence = Some(fence_char.to_string().repeat(count));
                 if in_colon_admonition {
                     output.push(format!("> {line}"));
@@ -497,8 +522,9 @@ impl MarkdownPipeline {
                     OBSIDIAN_CALLOUT_RE.replace_all(&text, |caps: &Captures| {
                         let indent = &caps[1];
                         let callout_type = caps[2].to_ascii_uppercase();
-                        let title = &caps[3];
-                        format!("{indent}**MDVU-CALLOUT-{callout_type}** {title}\n{indent}")
+                        let fold = &caps[3];
+                        let title = &caps[4];
+                        format!("{indent}**MDVU-CALLOUT-{callout_type}{fold}** {title}\n{indent}")
                     })
                 {
                     text = Cow::Owned(replaced);
@@ -508,8 +534,24 @@ impl MarkdownPipeline {
                 if let Cow::Owned(replaced) =
                     OBSIDIAN_EMBED_RE.replace_all(&text, |caps: &Captures| {
                         let target = &caps[1];
+                        let media_link = target.rsplit_once('.').is_some_and(|(_, ext)| {
+                            matches!(
+                                ext.to_ascii_lowercase().as_str(),
+                                "mp3"
+                                    | "wav"
+                                    | "ogg"
+                                    | "m4a"
+                                    | "flac"
+                                    | "opus"
+                                    | "mp4"
+                                    | "webm"
+                                    | "mov"
+                                    | "pdf"
+                            )
+                        });
+                        let prefix = if media_link { "" } else { "!" };
                         format!(
-                            "![{}](<{}>)",
+                            "{prefix}[{}](<{}>)",
                             target.replace('[', "\\[").replace(']', "\\]"),
                             encode_destination(target)
                         )
@@ -523,12 +565,26 @@ impl MarkdownPipeline {
                     OBSIDIAN_WIKILINK_RE.replace_all(&text, |caps: &Captures| {
                         let target_base = &caps[1];
                         let anchor = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+                        if target_base.is_empty() && anchor.is_empty() {
+                            return caps[0].to_owned();
+                        }
                         let label = caps
                             .get(3)
                             .map(|m| m.as_str())
                             .filter(|s| !s.is_empty())
-                            .unwrap_or(target_base);
-                        let target = if target_base.to_ascii_lowercase().ends_with(".md") {
+                            .unwrap_or(if target_base.is_empty() {
+                                &anchor[1..]
+                            } else {
+                                target_base
+                            });
+                        let fragment = if target_base.is_empty() {
+                            format!("#{}", crate::parser::base_slug(&anchor[1..]))
+                        } else {
+                            anchor.to_owned()
+                        };
+                        let target = if target_base.is_empty()
+                            || target_base.to_ascii_lowercase().ends_with(".md")
+                        {
                             target_base.to_string()
                         } else {
                             format!("{target_base}.md")
@@ -536,7 +592,7 @@ impl MarkdownPipeline {
                         format!(
                             "[{}](<{}>)",
                             label.replace('[', "\\[").replace(']', "\\]"),
-                            encode_destination(&format!("{target}{anchor}"))
+                            encode_destination(&format!("{target}{fragment}"))
                         )
                     })
                 {
@@ -813,6 +869,8 @@ impl MarkdownPipeline {
         }
         let (mut inline_idx, mut display_idx, mut cursor, mut copied) = (0, 0, 0, 0);
         let mut line_end = 0;
+        let mut display_prefix_end = 0;
+        let mut display_line_is_blank = true;
         let mut output: Option<String> = None;
         while cursor < bytes.len() {
             if bytes[cursor] == b'\\' {
@@ -853,7 +911,40 @@ impl MarkdownPipeline {
                     } else {
                         out.push_str("<span class=\"math-inline\">");
                     }
-                    out.push_str(&escape_html(if display { tex.trim() } else { tex }));
+                    // Block HTML is emitted verbatim by CommonMark. Inline
+                    // HTML still passes through Markdown's emphasis parser.
+                    let block = if display {
+                        // Each slice covers only text not examined for an earlier
+                        // display pair. A newline resets the whitespace state.
+                        let prefix = &chunk[display_prefix_end..cursor];
+                        if let Some((_, line)) = prefix.rsplit_once('\n') {
+                            display_line_is_blank = line.trim().is_empty();
+                        } else {
+                            display_line_is_blank &= prefix.trim().is_empty();
+                        }
+                        display_prefix_end = cursor;
+                        display_line_is_blank
+                    } else {
+                        false
+                    };
+                    if block {
+                        out.push_str(&escape_html(tex.trim()));
+                    } else {
+                        // Entities survive the inline Markdown pass as literal TeX.
+                        for c in escape_html(if display { tex.trim() } else { tex }).chars() {
+                            match c {
+                                '\\' => out.push_str("&#92;"),
+                                '*' => out.push_str("&#42;"),
+                                '_' => out.push_str("&#95;"),
+                                '~' => out.push_str("&#126;"),
+                                '[' => out.push_str("&#91;"),
+                                ']' => out.push_str("&#93;"),
+                                '|' => out.push_str("&#124;"),
+                                '\x60' => out.push_str("&#96;"),
+                                _ => out.push(c),
+                            }
+                        }
+                    }
                     out.push_str(if display { "</div>" } else { "</span>" });
                     cursor = end + if display { 2 } else { 1 };
                     copied = cursor;

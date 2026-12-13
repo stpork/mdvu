@@ -105,6 +105,18 @@ struct CLIOptions {
     var fullWidth: Bool?
     var navigator: Bool?
     var snapshotPath: String?
+    var showHelp = false
+    var showVersion = false
+    var benchmark = false
+    var argumentError: String?
+
+    // Compare the actual files as well as the paths. stat follows symlinks
+    // and detects hard links and case variants on case-insensitive volumes.
+    static func sameFile(_ input: String, _ output: String) -> Bool {
+        var a = stat(), b = stat()
+        return input == output || (stat(input, &a) == 0 && stat(output, &b) == 0 &&
+            a.st_dev == b.st_dev && a.st_ino == b.st_ino)
+    }
 
     var isHeadless: Bool {
         return outputPath != nil || forceStdout || outputTOC || paths.contains("-")
@@ -116,9 +128,19 @@ struct CLIOptions {
         var result = CLIOptions()
         var iterator = arguments.makeIterator()
         while let argument = iterator.next() {
+            func value() -> String? {
+                guard let next = iterator.next(), !next.isEmpty, !next.hasPrefix("-") || next == "-" else {
+                    result.argumentError = "missing value for \(argument)"
+                    return nil
+                }
+                return next
+            }
             switch argument {
+            case "--":
+                result.paths.append(contentsOf: iterator)
+                return result
             case "-o", "--output":
-                result.outputPath = iterator.next()
+                result.outputPath = value()
             case "--stdout":
                 result.forceStdout = true
             case "--toc":
@@ -126,14 +148,22 @@ struct CLIOptions {
             case "-s", "--standalone":
                 result.standalone = true
             case "--title":
-                result.title = iterator.next()
+                result.title = value()
             case "-d", "--dialect":
-                if let value = iterator.next(), let dialect = MarkdownDialect.from(string: value) {
+                if let value = value() {
+                    guard let dialect = MarkdownDialect.from(string: value) else {
+                        result.argumentError = "unknown dialect \(value)"
+                        return result
+                    }
                     result.dialect = dialect
                     result.isDialectExplicit = !["auto", "automatic"].contains(MarkdownDialect.normalized(value))
                 }
             case "-t", "--theme":
-                if let value = iterator.next(), let theme = ThemeChoice(rawValue: value) {
+                if let value = value() {
+                    guard let theme = ThemeChoice(rawValue: value) else {
+                        result.argumentError = "unknown theme \(value)"
+                        return result
+                    }
                     result.theme = theme
                 }
             case "--no-mermaid":
@@ -143,16 +173,21 @@ struct CLIOptions {
             case "--navigator":
                 result.navigator = true
             case "--snapshot":
-                result.snapshotPath = iterator.next()
-            case "--help", "-h", "--version", "-v", "--benchmark":
-                break
+                result.snapshotPath = value()
+            case "--help", "-h": result.showHelp = true
+            case "--version", "-v": result.showVersion = true
+            case "--benchmark": result.benchmark = true
+            case let flag where flag.hasPrefix("-psn_"): break // Launch Services
+            case "-NSDocumentRevisionsDebugMode", "-ApplePersistenceIgnoreState", "-AppleLanguages", "-AppleLocale":
+                _ = iterator.next()
             default:
-                if argument == "-" {
-                    result.paths.append("-")
-                } else if !argument.hasPrefix("-") {
+                if argument == "-" || !argument.hasPrefix("-") {
                     result.paths.append(argument)
+                } else {
+                    result.argumentError = "unknown option \(argument)"
                 }
             }
+            if result.argumentError != nil { break }
         }
         return result
     }

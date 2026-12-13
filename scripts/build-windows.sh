@@ -26,20 +26,22 @@ elif [ "$(uname -s)" = "Darwin" ] || [ "$(uname -s)" = "Linux" ]; then
     fi
 fi
 
+if [ -z "$TARGET" ]; then
+    TARGET=$(rustc -vV | sed -n 's/^host: //p')
+fi
 case "$TARGET" in
-    ''|x86_64-pc-windows-gnu|x86_64-pc-windows-msvc) ;;
+    x86_64-pc-windows-gnu|x86_64-pc-windows-msvc) ;;
     *) echo "Error: Windows release packaging requires an x86_64 Windows target." >&2; exit 1 ;;
 esac
 
-if [ -n "$TARGET" ]; then
-    echo "    Using cargo target: $TARGET"
-    if [ "$TARGET" = "x86_64-pc-windows-msvc" ] && command -v cargo-xwin >/dev/null 2>&1; then
-        cargo xwin build --release -p mdvu-windows --bin mdvu --target "$TARGET"
-    else
-        cargo build --release -p mdvu-windows --bin mdvu --target "$TARGET"
-    fi
+echo "    Using cargo target: $TARGET"
+if [ "$TARGET" = "x86_64-pc-windows-msvc" ]; then
+    export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+crt-static"
+fi
+if [ "$TARGET" = "x86_64-pc-windows-msvc" ] && command -v cargo-xwin >/dev/null 2>&1; then
+    cargo xwin build --locked --release -p mdvu-windows --bin mdvu --target "$TARGET"
 else
-    cargo build --release -p mdvu-windows --bin mdvu
+    cargo build --locked --release -p mdvu-windows --bin mdvu --target "$TARGET"
 fi
 
 DIST_DIR="$ROOT/dist/windows"
@@ -70,10 +72,12 @@ cp "$EXE" "$DIST_DIR/mdvu.exe"
 echo "  [OK] Copied $(basename "$EXE") -> mdvu.exe ($(file -b "$DIST_DIR/mdvu.exe"))"
 
 # Copy WebView2Loader.dll (required by GNU/MinGW target runtime)
-LOADER_DLL=$(find "$(dirname "$EXE")/build" -name "WebView2Loader.dll" | grep -E "x64/WebView2Loader\.dll" | head -n 1)
-[ -n "$LOADER_DLL" ] || { echo "Error: WebView2Loader.dll missing from this build." >&2; exit 1; }
-cp "$LOADER_DLL" "$DIST_DIR/WebView2Loader.dll"
-echo "  [OK] Copied $(basename "$LOADER_DLL") -> WebView2Loader.dll"
+if [ "$TARGET" = "x86_64-pc-windows-gnu" ]; then
+    LOADER_DLL=$(find "$(dirname "$EXE")/build" -name "WebView2Loader.dll" | grep -E "x64/WebView2Loader\.dll" | head -n 1)
+    [ -n "$LOADER_DLL" ] || { echo "Error: WebView2Loader.dll missing from this build." >&2; exit 1; }
+    cp "$LOADER_DLL" "$DIST_DIR/WebView2Loader.dll"
+    echo "  [OK] Copied $(basename "$LOADER_DLL") -> WebView2Loader.dll"
+fi
 
 [ -f "README.md" ] && cp "README.md" "$DIST_DIR/README.txt"
 [ -f "LICENSE" ] && cp "LICENSE" "$DIST_DIR/LICENSE.txt"

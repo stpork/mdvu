@@ -10,6 +10,9 @@ extern "C" {
 
 typedef struct MdvuDocument MdvuDocument;
 
+// Read JSON via mdvu_document_get_toc_json and release via mdvu_document_free.
+MdvuDocument* mdvu_toc_bytes(const char* source, size_t source_len, const char* dialect, bool explicit_dialect);
+
 /**
  * Returns the version string of mdvu-core (e.g. "0.5.0").
  */

@@ -88,6 +88,7 @@ jobs:
         run: |
           python3 scripts/test-macos-system.py --timer-only --fail-fast --output test-results/native-fixtures-macos
           python3 scripts/test-macos-system.py --timer-only --fixture test-heavy.md --fixture test-diagrams.md --audit-script tests/ui/check-visible-diagrams.js --output test-results/native-fixtures-macos/visible-before-zoom
+          python3 scripts/test-macos-system.py --timer-only --fixture test-diagrams.md --fixture runtime/plantuml-stdlib.md --audit-script tests/ui/check-content.js --output test-results/native-fixtures-macos/catalogue
 
       - name: Upload native fixture diagnostics
         if: always() && steps.native-fixtures.outcome != 'skipped'
@@ -174,9 +175,6 @@ jobs:
           cargo install cargo-llvm-cov --locked
           ./scripts/coverage-windows.ps1 -TimerOnly
 
-      - name: Build Windows Release Binary
-        run: cargo build --release -p mdvu-windows --bin mdvu
-
       - name: Package Windows Release Archive
         shell: pwsh
         run: ./scripts/build-windows.ps1
@@ -186,6 +184,12 @@ jobs:
         run: |
           if (-not (Test-Path "dist/windows/mdvu.exe")) {
             throw "dist/windows/mdvu.exe was not created"
+          }
+          $reader = Join-Path (rustc --print sysroot) 'lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-readobj.exe'
+          $imports = & $reader --coff-imports dist/windows/mdvu.exe
+          if ($LASTEXITCODE -ne 0 -or -not ($imports -match 'Name: KERNEL32\.dll')) { throw 'Unable to inspect PE imports' }
+          if ($imports -match 'Name: (VCRUNTIME\d+(_\d+)?|MSVCP\d+(_\d+)?|WebView2Loader)\.dll') {
+            throw 'Unexpected dynamic MSVC runtime or WebView2 loader dependency'
           }
           $zip = Get-ChildItem "dist" -Filter "mdvu-*-windows-x86_64.zip" | Select-Object -First 1
           if (-not $zip) {
@@ -269,6 +273,9 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/test-windows-system.ps1 -Exe dist/windows/mdvu.exe -TimerOnly -SampleSeconds 1 -BenchmarkRuns 3 -Output test-results/native-fixtures-windows
+          foreach ($fixture in @('test-diagrams.md','plantuml-stdlib.md')) {
+            ./scripts/test-windows-system.ps1 -Exe dist/windows/mdvu.exe -FixtureFilter $fixture -AuditScript tests/ui/check-content.js -TimerOnly -SampleSeconds 1 -BenchmarkRuns 1 -Output "test-results/native-fixtures-windows/catalogue/$fixture"
+          }
           foreach ($fixture in @('test-heavy.md','test-diagrams.md')) {
             ./scripts/test-windows-system.ps1 -Exe dist/windows/mdvu.exe -FixtureFilter $fixture -AuditScript tests/ui/check-visible-diagrams.js -TimerOnly -SampleSeconds 1 -BenchmarkRuns 1 -Output "test-results/native-fixtures-windows/visible-before-zoom/$fixture"
           }

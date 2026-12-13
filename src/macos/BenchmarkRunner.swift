@@ -2,8 +2,8 @@ import Foundation
 import Darwin
 
 enum BenchmarkRunner {
-    static func runIfRequested(_ arguments: [String], options: CLIOptions) -> Int32? {
-        guard arguments.contains("--benchmark") else { return nil }
+    static func runIfRequested(options: CLIOptions) -> Int32? {
+        guard options.benchmark else { return nil }
         guard let path = options.paths.first else {
             FileHandle.standardError.write(Data("mdvu: error: --benchmark requires a file path argument\nusage: mdvu --benchmark <file>\n".utf8))
             return EXIT_FAILURE

@@ -391,3 +391,127 @@ fn math_source_is_not_reprocessed_as_superscript() {
     assert!(!doc.body.contains("<sup>"));
     assert!(!doc.body.contains("<sub>"));
 }
+
+#[test]
+fn thematic_breaks_and_metadata_do_not_hide_content() {
+    for s in [
+        "---\n\nKeep\n\n---\n\nAfter",
+        "---\n---\n# Keep\n\n---\n\nAfter",
+        "---\n# Keep\n\ndialect: obsidian\n---\nAfter",
+    ] {
+        assert!(body(s).body.contains("Keep"));
+    }
+    let metadata = body("---\r\ntitle: a | b\r\n---\n\n# End");
+    assert!(
+        metadata.body.contains("<td>a | b</td>"),
+        "{}",
+        metadata.body
+    );
+}
+
+#[test]
+fn code_and_math_are_literal_even_with_markdown_delimiters() {
+    assert!(body("    !!! note\n    literal").body.contains("!!! note"));
+    let code = body("~~~text\n\n~~~example\n!!! tip\n    Unchanged\n\n~~~");
+    assert!(code
+        .body
+        .contains(">\n~~~example\n!!! tip\n    Unchanged\n\n</code>"));
+    let doc = body(r"$a*b*c$ and $\{ x \}$ and $x_1+y_2$");
+    for literal in ["a*b*c", r"\{ x \}", "x_1+y_2"] {
+        assert!(doc.body.contains(literal), "{}", doc.body);
+    }
+    assert!(!body("\x60math-inline\x60 and math-display").has_math);
+    assert_eq!(
+        body(r#"<a href="https://example.org">www.example.org</a>"#)
+            .body
+            .matches("<a ")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn wiki_links_folding_and_toc_preserve_intent() {
+    let doc = body("[[#My Section|label]]\n\n![[audio.mp3]]");
+    assert!(doc.body.contains(r##"href="#my-section">label"##));
+    assert!(doc.body.contains("href=\"audio.mp3\""));
+    for (marker, attr) in [("+", " open"), ("-", "")] {
+        let doc = body(&format!("> [!NOTE]{marker} Title\n> Body"));
+        assert!(doc.body.contains(&format!(
+            "<details class=\"callout callout-note\"{attr}><summary"
+        )));
+        assert!(doc.body.contains("Body"));
+    }
+    let s = "[TOC]\n\n## Test\n";
+    assert_eq!(body(s).body, body(&s.replace('\n', "\r\n")).body);
+}
+
+#[test]
+fn toc_only_matches_full_render_and_ffi() {
+    let source = "# Same {#custom}\n\n# Same\n\n## Other {#custom}\n\n# Å **ä** \x60b\x60 \0 ![pic](file)\n\n~~~\n# no\n~~~";
+    let entries = markdown_toc(source, MarkdownDialect::Obsidian, false);
+    let expected = serde_json::to_string(&body(source).toc).unwrap();
+    assert_eq!(serde_json::to_string(&entries).unwrap(), expected);
+    assert_eq!(entries[2].id, "custom-1");
+    assert_eq!(entries.len(), 4);
+    unsafe {
+        let doc = mdvu_core::ffi::mdvu_toc_bytes(
+            source.as_ptr().cast(),
+            source.len(),
+            std::ptr::null(),
+            false,
+        );
+        assert!(!doc.is_null());
+        assert_eq!(
+            CStr::from_ptr(mdvu_core::ffi::mdvu_document_get_toc_json(doc))
+                .to_str()
+                .unwrap(),
+            expected
+        );
+        mdvu_core::ffi::mdvu_document_free(doc);
+        assert!(
+            mdvu_core::ffi::mdvu_toc_bytes(std::ptr::null(), 1, std::ptr::null(), false).is_null()
+        );
+    }
+}
+
+#[test]
+fn commented_frontmatter_still_selects_the_document_dialect() {
+    for newline in ["\n", "\r\n"] {
+        let source = [
+            "---",
+            "# settings",
+            "dialect: obsidian",
+            "---",
+            "[[Target]]",
+        ]
+        .join(newline);
+        let (doc, dialect) =
+            render_markdown_body(&source, MarkdownDialect::Generic, false, "light", false);
+        assert_eq!(dialect, MarkdownDialect::Obsidian);
+        assert!(doc.body.contains("href=\"Target.md\""));
+    }
+}
+
+#[test]
+fn display_math_classification_tracks_newlines_after_previous_pairs() {
+    let source = "Read $$a_b$$ and $$c_d$$.\n\n$$e_f$$\n\n Read $$g_h$$.";
+    let (prepared, _) =
+        MarkdownPipeline::new(MarkdownDialect::Generic, false).preprocess_cow(source);
+    assert!(prepared.contains("a&#95;b"));
+    assert!(prepared.contains("c&#95;d"));
+    assert!(prepared.contains(">e_f</div>"));
+    assert!(prepared.contains("g&#95;h"));
+}
+
+#[test]
+fn indented_code_does_not_extend_a_colon_admonition() {
+    for indent in ["    ", "\t"] {
+        let doc = body(&format!(
+            ":::note\n{indent}```\n{indent}x\n{indent}```\n:::\n\nAfter"
+        ));
+        let (callout, rest) = doc.body.split_once("</aside>").expect("closed callout");
+        assert!(callout.contains("x"), "{}", doc.body);
+        assert!(rest.contains("<p>After</p>"), "{}", doc.body);
+    }
+}
