@@ -89,7 +89,7 @@ Start with **DMG on macOS** or **MSI on Windows**. Portable ZIP variants are und
 | Package | OS & Architecture | Description |
 | :--- | :--- | :--- |
 | **`mdvu-X.Y.Z-windows-x86_64.msi`** | Windows 10 & 11 (`x86_64`) | Native Windows MSI installer (Start Menu shortcut, `PATH` CLI registration, `.md` file associations) |
-| **`mdvu-X.Y.Z-windows-x86_64.zip`** | Windows 10 & 11 (`x86_64`) | Portable package containing `mdvu.exe` (GUI & CLI) and the WebView2 loader |
+| **`mdvu-X.Y.Z-windows-x86_64.zip`** | Windows 10 & 11 (`x86_64`) | Portable `mdvu.exe` (GUI & CLI) with the loader linked into the MSVC build |
 | **`mdvu-X.Y.Z-macos.dmg`** | macOS Universal (`arm64` + `x86_64`) | Graphical macOS installer with Drag-to-Applications |
 | **`mdvu-X.Y.Z-macos-universal.zip`** | macOS Universal (`arm64` + `x86_64`) | Portable archive for both Apple Silicon and Intel |
 | **`mdvu-X.Y.Z-macos-arm64.zip`** | macOS Apple Silicon (`arm64`) | Application containing only the Apple Silicon binaries |
@@ -98,6 +98,8 @@ Start with **DMG on macOS** or **MSI on Windows**. Portable ZIP variants are und
 ---
 
 ### 3. Windows Installation & Usage
+
+The packaged MSVC build links the C runtime and WebView2 loader statically. For older packages such as 0.7.0 that report missing VCRUNTIME140 DLLs, install the [Microsoft Visual C++ x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). The viewer uses the installed WebView2 Runtime.
 
 #### Option A: MSI Installer (Recommended)
 1. Install Microsoft Edge WebView2 Runtime if it is absent (it is shared with the OS, not bundled in MDVu). Download **`mdvu-X.Y.Z-windows-x86_64.msi`** from [Releases](https://github.com/stpork/mdvu/releases).
@@ -295,7 +297,7 @@ mdvu --snapshot output.png README.md
   * Native callouts: `[!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!DANGER]`, `[!CAUTION]`, `[!INFO]`, `[!SUCCESS]`, `[!QUESTION]`, `[!FAILURE]`, `[!BUG]`, `[!EXAMPLE]`, `[!QUOTE]`.
   * Foldable callouts: expandable (`[!NOTE]+`) and collapsed by default (`[!NOTE]-`).
   * Wikilinks with aliases and header/block references: `[[document]]`, `[[document|Custom Label]]`, `[[#section]]`.
-  * Media embeds: `![[diagram.png]]`, `![[audio.mp3]]`.
+  * Image embeds such as `![[diagram.png]]`. Audio, video and PDF targets such as `![[audio.mp3]]` appear as links.
 * **Admonitions & Colon Containers (MkDocs, Docusaurus, VuePress)**:
   * MkDocs syntax: `!!! note "Title"`, `??? tip "Collapsible"`, and `???+ warning "Open by default"`.
   * Fenced colon containers: `:::note`, `:::tip[Title]`, `:::warning`, `:::danger`, and closing `:::`.
@@ -340,9 +342,9 @@ See all 80 [verified diagram examples](https://stpork.github.io/mdvu/diagrams/) 
 * **Mermaid 12.4.1**:
   * **Core Grammars**: `flowchart`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gitGraph`, `gantt`, `pie`, `mindmap`, `quadrantChart`, `requirementDiagram`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`.
   * **Extended grammars**: Architecture, block, Cynefin, event modeling, fishbone, journey, kanban, packet, radar, Sankey, swimlane, timeline, tree view, treemap, Venn, Wardley, XY charts, use case, agent flow, and railroad diagrams, including EBNF, ABNF and PEG.
-  * **ZenUML Core 4.15.2 / Mermaid Plugin 1.0.1**: Support for concise ZenUML sequence diagrams within ````mermaid`` and standalone ````zenuml`` code blocks, sharing the same renderer and SVG cache.
+  * **ZenUML Core 4.17.1 / Mermaid Plugin 1.0.1**: Support for concise ZenUML sequence diagrams within ````mermaid`` and standalone ````zenuml`` code blocks, sharing the same renderer and SVG cache.
   * **Requirement diagrams**: MDVu quotes unquoted `id`, `text` and `docref` field values before rendering.
-* **PlantUML 1.2026.10 (`@plantuml/core`) + Graphviz (`Viz.js 3.31.0` / Graphviz 16.1.0)**:
+* **PlantUML 1.2026.10 (`@plantuml/core`) + Graphviz (`Viz.js 3.32.0` / Graphviz 16.1.3)**:
   * **Offline JavaScript/WebAssembly**: Executes locally through TeaVM and Viz.js in WebKit on macOS or WebView2 on Windows. **No Java runtime (JRE/JVM) or external binaries required.**
   * **Fenced Blocks**: Supports both ````plantuml`` and ````puml`` code fences.
   * **UML Models**: Sequence diagrams, Class models with inheritance and associations, State machines, Activity diagrams, Component architectures, Object diagrams, Deployment diagrams, and Use-case models.
@@ -439,5 +441,5 @@ See all 80 [verified diagram examples](https://stpork.github.io/mdvu/diagrams/) 
 * [Mermaid.js 12.4.1](https://github.com/mermaid-js/mermaid) — MIT (c) Knut Sveidqvist and Mermaid Contributors.
 * [ZenUML Plugin 1.0.1](https://github.com/mermaid-js/mermaid-zenuml) — MIT (c) Mermaid Contributors.
 * [PlantUML Core 1.2026.10](https://github.com/plantuml/plantuml) — MIT (c) PlantUML Team.
-* [Viz.js 3.31.0 (Graphviz 16.1.0)](https://github.com/mdaines/viz.js) — MIT (c) Michael Daines, Graphviz Contributors.
+* [Viz.js 3.32.0 (Graphviz 16.1.3)](https://github.com/mdaines/viz.js) — MIT (c) Michael Daines, Graphviz Contributors.
 * [KaTeX 0.19.1](https://github.com/KaTeX/KaTeX) — MIT (c) Emily Eisenberg, Sophie Alpert, and KaTeX Contributors.

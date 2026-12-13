@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -78,6 +79,58 @@ class NativeCLI(unittest.TestCase):
         output = self.root / 'export.html'
         self.run_cli('# Export Åя中文', '-o', str(output))
         self.assertIn('<h1>Export Åя中文</h1>', output.read_text(encoding='utf-8'))
+    def test_export_never_replaces_input_or_its_aliases(self):
+        doc = self.root / "source.md"
+        doc.write_bytes(b"# Original")
+        aliases = [doc, self.root / "hardlink.md"]
+        aliases[1].hardlink_to(doc)
+        if sys.platform == "darwin":
+            alias = self.root / "symbolic.md"
+            alias.symlink_to(doc)
+            aliases.append(alias)
+        for out in aliases:
+            with self.subTest(path=out):
+                result = subprocess.run([BINARY, doc, "-o", out], capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(doc.read_bytes(), b"# Original")
+                self.assertTrue(out.samefile(doc))
+
+    def test_invalid_export_flags_do_not_open_a_window(self):
+        for flags in [["--typo"], ["--title", "--version"], ["--output"]]:
+            result = subprocess.run([BINARY, "-", "--stdout", *flags], input=b"# File", capture_output=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0, flags)
+
+    @unittest.skipUnless(sys.platform == "darwin", "AppKit snapshots")
+    def test_snapshot_failure_is_visible(self):
+        doc = self.root / "source.md"
+        doc.write_bytes(b"# Original")
+        for out in [doc, self.root / "absent" / "file.png"]:
+            result = subprocess.run([BINARY, doc, "--snapshot", out], capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(result.stderr)
+            self.assertEqual(doc.read_bytes(), b"# Original")
+
+    def test_standalone_skips_cached_engines_and_literal_math(self):
+        cache = self.root / "cache"
+        cache.mkdir()
+        def render(text):
+            result = subprocess.run([BINARY, "-", "--stdout", "-t", "light", "--standalone"],
+                                    input=text.encode(), capture_output=True, timeout=30,
+                                    env={**os.environ, "MDVU_CACHE_DIR": str(cache)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.decode("utf-8")
+        self.assertLess(len(render("\x60math-inline\x60")), 100_000)
+        for kind, source in [("mermaid", "graph TD\nA-->B"), ("dot", "digraph { A -> B }")]:
+            text = f"~~~{kind}\n{source}\n~~~"
+            cold = render(text)
+            self.assertGreater(len(cold), 1_000_000)
+            key = re.search(r'data-cache-key="([a-f0-9]{64})"', cold)[1]
+            (cache / (key + ".svg")).write_text('<svg xmlns="http://www.w3.org/2000/svg"><text>OK</text></svg>')
+            warm = render(text)
+            self.assertIn("<text>OK</text>", warm)
+            self.assertLess(len(warm), 100_000)
+            self.assertGreater(len(render(text + "\n\n" + text.replace("A", "X"))), 1_000_000)
+
     def test_missing_input_fails(self):
         result = subprocess.run([BINARY, str(self.root / 'missing.md'), '--stdout'], capture_output=True, timeout=30)
         self.assertNotEqual(result.returncode, 0)

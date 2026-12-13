@@ -74,6 +74,37 @@ import WebKit
         #expect(try await view.evaluateJavaScriptValue("jobs.length") as? Int == 1)
     }
 
+    @Test func snapshotWaitsForVisibleDiagramEvenWithoutIntersectionDelivery() async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addUserScript(WKUserScript(source: """
+            window.IntersectionObserver=class { observe(){} unobserve(){} disconnect(){} };
+            window.requestAnimationFrame=callback=>setTimeout(callback, 0);
+            window.__mdvuNativeDiagramTransport={
+                post:({id})=>setTimeout(()=>window.__mdvuDiagramResult({
+                    id, svg:"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 50'><text>Ready</text></svg>"
+                }), 50),
+                cancel:()=>{}
+            };
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+        let figure = "<figure class='diagram diagram-pending' data-renderer='mermaid'><pre>A--&gt;B</pre></figure>"
+        view.loadHTMLString(HTMLDocument.make(
+            body: figure + "<div style='height:10000px'></div>" + figure,
+            title: "Snapshot", theme: .light), baseURL: nil)
+        defer { view.stopLoading() }
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScriptValue("typeof window.__mdvuPrepareSnapshot==='function'")) as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let result = try await view.callAsyncJavaScript("""
+            await window.__mdvuPrepareSnapshot();
+            const [visible, offscreen] = document.querySelectorAll('figure');
+            return visible.querySelector('.diagram-content').shadowRoot.querySelector('svg').textContent === 'Ready'
+                && offscreen.classList.contains('diagram-pending');
+            """, arguments: [:], in: nil, contentWorld: .page)
+        #expect(result as? Bool == true)
+    }
+
     @Test func articleInitializationDefersDiagramGeometryUntilIntersection() async throws {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(WKUserScript(source: """

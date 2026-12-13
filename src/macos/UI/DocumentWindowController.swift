@@ -134,6 +134,7 @@ struct NavigationEntry: Equatable {
     let url: URL
     let fragment: String?
     var scrollRatio: Double?
+    var scrollY: Double?
 
     static func == (lhs: NavigationEntry, rhs: NavigationEntry) -> Bool {
         lhs.url.standardizedFileURL == rhs.url.standardizedFileURL && lhs.fragment == rhs.fragment
@@ -157,9 +158,10 @@ final class NavigationHistory {
         currentIndex >= 0 && currentIndex < entries.count - 1
     }
 
-    func recordScrollRatio(_ ratio: Double?, at index: Int) {
+    func recordScrollRatio(_ ratio: Double?, at index: Int, y: Double? = nil) {
         if let ratio, entries.indices.contains(index) {
             entries[index].scrollRatio = ratio
+            entries[index].scrollY = y
         }
     }
 
@@ -218,6 +220,18 @@ private final class TOCOutlineView: NSOutlineView {
     }
 }
 
+enum UIAudit {
+    static var reportOnly: Bool {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["MDVU_UI_REPORT_ONLY"] == "1" &&
+            environment["MDVU_UI_SCRIPT"] != nil && environment["MDVU_UI_RESULT_FILE"] != nil
+    }
+
+    static var screenIsLocked: Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+}
+
 final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler, NSOutlineViewDataSource, NSOutlineViewDelegate, NSToolbarDelegate, NSMenuItemValidation, NSToolbarItemValidation, NSSearchFieldDelegate, NSSplitViewDelegate {
     var onOpenURL: ((URL) -> Void)?
     var onDocumentChange: ((URL) -> Void)?
@@ -238,6 +252,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private let frameAutosaveName: String
     private var auditFullScreenTransitioning = false
     private var snapshotWritten = false
+    private(set) var finishedSnapshotRun = false
     private(set) var isFullWidth: Bool
     private(set) var isSidebarVisible: Bool = false
     private(set) var isFileNavigatorVisible: Bool = false
@@ -281,6 +296,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private weak var searchField: NSSearchField?
     private let searchCountLabel = NSTextField(labelWithString: "")
     private var findWorkItem: DispatchWorkItem?
+    private var findRevision = 0
     private var pendingFragment: String?
     private let navigationHistory = NavigationHistory()
     private var isNavigatingHistory = false
@@ -300,6 +316,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private var hasLoadedDocument = false
     private var loadedRuntimes: Set<String> = []
     private var pendingScrollRatio: Double?
+    private var pendingScrollY: Double?
     private var systemAppearanceIsDark: Bool?
     private var magnificationObservation: NSKeyValueObservation?
 
@@ -314,8 +331,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private static let scriptHandlerNames = ["documentReady", "uiControl", "diagramRender", "diagramCancel", "diagramCache", "tableOfContents", "navigationHistory", "uiTest"]
     private static let measureScrollJS = "({y:scrollY,h:Math.max(1,document.documentElement.scrollHeight-innerHeight)})"
 
-    private static func restoreScrollJS(ratio: Double) -> String {
-        "scrollTo(0, Math.max(1, document.documentElement.scrollHeight - innerHeight) * \(ratio))"
+    private static func restoreScrollJS(ratio: Double, y: Double? = nil) -> String {
+        // Offscreen paragraphs have estimated heights until WebKit lays them out.
+        let top = y.map { String($0) } ?? "Math.max(1, document.documentElement.scrollHeight - innerHeight) * \(ratio)"
+        return "scrollTo({top: \(top), behavior: 'instant'})"
     }
 
     private func jsLiteral(for string: String) -> String? {
@@ -343,7 +362,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
         profiler.mark("webview.created")
         webView.configuration.userContentController.addUserScript(WKUserScript(source: "window.__mdvuNativeDiagramTransport={post:job=>window.webkit.messageHandlers.diagramRender.postMessage(job),cancel:()=>window.webkit.messageHandlers.diagramCancel.postMessage(true)};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        webView.configuration.userContentController.addUserScript(WKUserScript(source: "if(document.querySelector('article'))window.webkit.messageHandlers.documentReady.postMessage(true);", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        webView.configuration.userContentController.addUserScript(WKUserScript(source: """
+            const generation = document.querySelector('meta[name="mdvu-generation"]')?.content;
+            if (generation !== undefined) window.webkit.messageHandlers.documentReady.postMessage(Number(generation));
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         webView.allowsMagnification = true
         let window = DocumentWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
@@ -418,14 +440,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         if options.snapshotPath != nil, let window, let screen = NSScreen.screens.first {
             // Keep screenshot rasterization stable when the active display changes.
             let bounds = screen.visibleFrame
-            window.setFrameOrigin(NSPoint(x: bounds.midX - window.frame.width / 2,
-                                          y: bounds.midY - window.frame.height / 2))
+            // AppKit's toolbar height differs across releases. Snapshots include it.
+            window.setFrame(NSRect(x: bounds.midX - 540, y: bounds.midY - 416,
+                                   width: 1080, height: 832), display: true)
         } else if !hasShown, let window {
             // First presentation applies AppKit's autosaved geometry. Rebuild
             // the native zoom user state only after that restoration finishes.
             if !WindowFramePersistence.restore(window, usingName: frameAutosaveName) { window.center() }
         }
-        window?.makeKeyAndOrderFront(sender)
+        if UIAudit.reportOnly { window?.orderFront(sender) }
+        else { window?.makeKeyAndOrderFront(sender) }
         if !hasShown { hasShown = true; profiler.mark("window.visible") }
     }
     func windowWillClose(_ notification: Notification) {
@@ -707,22 +731,42 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
 
     private func loadDirectory(_ directory: URL) {
         if !isFileNavigatorVisible { toggleFileNavigator(nil) }
+        let transition = renderGeneration
         vaultNavigatorView?.openDirectory(directory) { [weak self] first in
-            guard let self, !self.isTornDown else { return }
+            guard let self, !self.isTornDown, self.renderGeneration == transition else { return }
             if let first { self.openDocument(first) }
-            else { self.showMessage("No Markdown files found", detail: directory.path) }
+            else {
+                self.watcher?.invalidate()
+                self.watcher = nil
+                self.renderOperation?.cancel()
+                self.renderGeneration += 1
+                DiagramRenderingService.shared.cancel(owner: self.diagramOwner)
+                self.currentURL = nil
+                self.pendingFragment = nil
+                self.pendingScrollRatio = nil
+                self.pendingScrollY = nil
+                self.tocRoots = []
+                self.tocOutline.reloadData()
+                self.window?.representedURL = directory
+                self.window?.title = directory.lastPathComponent
+                self.onDocumentChange?(directory)
+                self.showMessage("No Markdown files found", detail: directory.path)
+            }
         }
     }
 
-    func openDocument(_ url: URL, preserveScroll: Bool = false, isHistoryNavigation: Bool = false) {
+    func openDocument(_ url: URL, preserveScroll: Bool = false, restoring entry: NavigationEntry? = nil) {
         guard !isTornDown else { return }
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let fragment = components?.fragment?.removingPercentEncoding
+        let fragment = entry?.fragment ?? components?.fragment
         components?.fragment = nil
         let documentURL = (components?.url ?? url).standardizedFileURL
         guard MarkdownDocument.isSupported(url: documentURL) else { return }
         let changedDocument = documentURL.path != currentURL?.path
+        if preserveScroll && (changedDocument || contentReadyGeneration != renderGeneration) { return }
         pendingFragment = fragment
+        pendingScrollRatio = nil
+        pendingScrollY = entry?.scrollY
         currentURL = documentURL; window?.representedURL = documentURL; window?.title = documentURL.lastPathComponent
         if changedDocument {
             tocRoots = []; tocOutline.reloadData()
@@ -735,27 +779,30 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             }
         }
 
-        if !preserveScroll && !isHistoryNavigation && !isNavigatingHistory {
+        if !preserveScroll && entry == nil && !isNavigatingHistory {
             let previousIndex = navigationHistory.currentIndex
             self.navigationHistory.push(url: documentURL, fragment: fragment, currentScrollRatio: nil)
             self.updateBackForwardControls()
-            captureCurrentScrollRatio { [weak self] ratio in
-                guard let self, let ratio else { return }
-                self.navigationHistory.recordScrollRatio(ratio, at: previousIndex)
+            if contentReadyGeneration == renderGeneration {
+                recordPosition(at: previousIndex)
             }
         }
 
         let scrollScript = preserveScroll ? Self.measureScrollJS : nil
-        let render: (Any?) -> Void = { [weak self] position in self?.render(documentURL, position: position) }
+        renderGeneration += 1
+        let generation = renderGeneration
+        let render: (Any?) -> Void = { [weak self] position in
+            guard let self, self.renderGeneration == generation else { return }
+            self.render(documentURL, position: position, restoring: entry)
+        }
         if let scrollScript { webView.evaluateJavaScript(scrollScript) { position, _ in render(position) } } else { render(nil) }
         watcher?.invalidate()
         watcher = FileWatcher(url: documentURL) { [weak self] in self?.openDocument(documentURL, preserveScroll: true) }
     }
 
-    private func render(_ url: URL, position: Any?) {
+    private func render(_ url: URL, position: Any?, restoring entry: NavigationEntry?) {
         guard !isTornDown, currentURL == url else { return }
         DiagramRenderingService.shared.cancel(owner: diagramOwner)
-        renderGeneration += 1
         let generation = renderGeneration
         let theme = options.theme, fullWidth = isFullWidth
         let diagramTheme: String = {
@@ -763,7 +810,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             return window?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light"
         }()
         let scrollRatio: Double? = {
-            guard let dictionary = position as? [String: Any], let y = dictionary["y"] as? Double, let h = dictionary["h"] as? Double, h > 0 else { return nil }
+            if let entry { return entry.fragment == nil ? entry.scrollRatio ?? 0 : nil }
+            guard let dictionary = position as? [String: Any], let y = dictionary["y"] as? Double, let h = dictionary["h"] as? Double, h > 0 else { return 0 }
             return y / h
         }()
         renderOperation?.cancel()
@@ -775,7 +823,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                     let rendered = try await eagerTask.value
                     guard let self, self.renderGeneration == generation else { return }
                     self.currentDialect = rendered.dialect
-                    let html = HTMLDocument.make(body: rendered.body, title: rendered.title ?? url.lastPathComponent, theme: theme, fullWidth: fullWidth, baseURL: url.deletingLastPathComponent())
+                    let html = HTMLDocument.make(body: rendered.body, title: rendered.title ?? url.lastPathComponent, theme: theme, fullWidth: fullWidth, baseURL: url.deletingLastPathComponent(), generation: generation)
                     self.isRestoringDocumentZoom = true
                     self.pendingScrollRatio = scrollRatio
                     self.profiler.mark("markdown.ready")
@@ -808,7 +856,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                 }()
                 let rendered = autoreleasepool { pipeline.render(source, diagramTheme: diagramTheme) }
                 guard !operation.isCancelled else { return }
-                let html = HTMLDocument.make(body: rendered.body, title: rendered.title ?? url.lastPathComponent, theme: theme, fullWidth: fullWidth, baseURL: url.deletingLastPathComponent())
+                let html = HTMLDocument.make(body: rendered.body, title: rendered.title ?? url.lastPathComponent, theme: theme, fullWidth: fullWidth, baseURL: url.deletingLastPathComponent(), generation: generation)
                 let renderedDialect = rendered.dialect
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.renderGeneration == generation else { return }
@@ -837,19 +885,24 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             webView.callAsyncJavaScript("""
                 const next = new DOMParser().parseFromString(html, 'text/html');
                 window.__mdvuDisposeArticle?.();
-                document.querySelector('article').innerHTML = next.querySelector('article').innerHTML;
+                const range = next.createRange();
+                range.selectNodeContents(next.querySelector('article'));
+                const contents = range.extractContents();
                 document.title = next.title;
                 document.documentElement.className = next.documentElement.className;
                 document.documentElement.dataset.theme = next.documentElement.dataset.theme;
                 let base = document.querySelector('head base');
+                const meta = document.querySelector('meta[name="mdvu-generation"]');
+                if (meta) meta.content = next.querySelector('meta[name="mdvu-generation"]').content;
                 const nextBase = next.querySelector('head base');
                 if (nextBase) { if (!base) { base = document.createElement('base'); document.head.prepend(base); } base.href = nextBase.href; }
                 else { base?.remove(); }
+                document.querySelector('article').replaceChildren(contents);
                 window.__mdvuInitArticle?.();
                 """, arguments: ["html": html], in: nil, in: .page) { [weak self] result in
                     guard let self, self.renderGeneration == generation else { return }
                     switch result {
-                    case .success: self.documentContentReady()
+                    case .success: self.documentContentReady(generation: generation)
                     case .failure:
                         self.hasLoadedDocument = false
                         self.loadRenderedHTML(html, baseURL: baseURL)
@@ -876,7 +929,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
 
     private func showMessage(_ title: String, detail: String) {
         isRestoringDocumentZoom = false
-        loadRenderedHTML(HTMLDocument.make(body: "<div class=\"empty\"><h1>\(HTML.escape(title))</h1><p>\(HTML.escape(detail))</p></div>", title: title, theme: options.theme, fullWidth: isFullWidth), baseURL: nil)
+        loadRenderedHTML(HTMLDocument.make(body: "<div class=\"empty\"><h1>\(HTML.escape(title))</h1><p>\(HTML.escape(detail))</p></div>", title: title, theme: options.theme, fullWidth: isFullWidth, generation: renderGeneration), baseURL: nil)
     }
     private func handleDrop(_ urls: [URL]) { urls.forEach { onOpenURL?($0) } }
     private var effectiveAppearanceIsDark: Bool { window?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
@@ -945,10 +998,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             }
         }
         applySidebarSizing()
-        if let pendingFragment {
-            self.pendingFragment = nil
-            scrollToFragment(pendingFragment, updateHistory: false)
-        }
     }
 
     private func scrollToFragment(_ fragment: String, updateHistory: Bool) {
@@ -1148,15 +1197,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
     }
 
-    private func documentContentReady() {
-        guard !isTornDown, contentReadyGeneration != renderGeneration else { return }
-        contentReadyGeneration = renderGeneration
+    private func documentContentReady(generation: Int) {
+        guard !isTornDown, generation == renderGeneration, contentReadyGeneration != generation else { return }
+        contentReadyGeneration = generation
         hasLoadedDocument = true
-        let generation = renderGeneration
         profiler.mark("webview.firstContent")
         if let auditScript {
-            window?.orderFrontRegardless()
-            NSApp.activate(ignoringOtherApps: true)
+            if !UIAudit.reportOnly {
+                window?.orderFrontRegardless()
+                NSApp.activate(ignoringOtherApps: true)
+            }
             webView.evaluateJavaScript(auditScript, completionHandler: nil)
         }
         if abs(webView.pageZoom - targetPageZoom) > 0.001 {
@@ -1167,10 +1217,22 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
         isRestoringDocumentZoom = false
         updateZoomControls()
-        if let ratio = pendingScrollRatio { pendingScrollRatio = nil; webView.evaluateJavaScript(Self.restoreScrollJS(ratio: ratio)) }
+        // The TOC notification can be deduplicated when two files have the same headings.
+        if let fragment = pendingFragment {
+            pendingFragment = nil
+            scrollToFragment(fragment, updateHistory: false)
+        } else if let ratio = pendingScrollRatio {
+            pendingScrollRatio = nil
+            webView.evaluateJavaScript(Self.restoreScrollJS(ratio: ratio, y: pendingScrollY))
+        }
+        pendingScrollY = nil
         if let query = searchField?.stringValue, !query.isEmpty { performFind(query) }
-        if options.snapshotPath != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.captureSnapshotIfRequested() }
+        if options.snapshotPath != nil, auditScript == nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+                guard let self, self.renderGeneration == generation, !self.finishedSnapshotRun else { return }
+                if UIAudit.screenIsLocked { fail("cannot capture a snapshot while the screen is locked") }
+                fail("timed out waiting for the page to be ready for a snapshot")
+            }
         }
         webView.evaluateJavaScript("!!document.querySelector('.math-inline,.math-display')") { [weak self] value, _ in
             guard let self, self.renderGeneration == generation else { return }
@@ -1191,8 +1253,15 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     }
 
     private func finishInitialRender(generation: Int) {
-        webView.callAsyncJavaScript("window.__mdvuRenderMath?.(); await window.__mdvuRenderDiagrams?.(); return true;", arguments: [:], in: nil, in: .page) { [weak self] _ in
+        let takeSnapshot = options.snapshotPath != nil && auditScript == nil
+        let imagePreparation = takeSnapshot
+            ? "await window.__mdvuPrepareSnapshot();"
+            : "await window.__mdvuRenderDiagrams?.();"
+        webView.callAsyncJavaScript("window.__mdvuRenderMath?.(); \(imagePreparation) return true;", arguments: [:], in: nil, in: .page) { [weak self] result in
             guard let self, self.renderGeneration == generation else { return }
+            if takeSnapshot, case .failure(let error) = result {
+                fail("could not prepare the snapshot: \(error.localizedDescription)")
+            }
             self.profiler.mark("render.complete")
             self.captureSnapshotIfRequested()
         }
@@ -1208,12 +1277,18 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     }
 
     private func writeSnapshot(to path: String) {
+        if UIAudit.screenIsLocked { fail("cannot capture a snapshot while the screen is locked") }
         guard let number = window?.windowNumber,
-              let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(number), [.boundsIgnoreFraming, .nominalResolution]) else { NSApp.terminate(nil); return }
-        let bitmap = NSBitmapImageRep(cgImage: image)
-        if let png = bitmap.representation(using: .png, properties: [:]) {
-            try? png.write(to: URL(fileURLWithPath: path), options: .atomic)
+              let image = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(number), [.boundsIgnoreFraming, .nominalResolution]),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            fail("could not capture snapshot for '\(path)'")
         }
+        do {
+            try png.write(to: URL(fileURLWithPath: path), options: .atomic)
+        } catch {
+            fail("could not write snapshot '\(path)': \(error.localizedDescription)")
+        }
+        finishedSnapshotRun = true
         NSApp.terminate(nil)
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
@@ -1240,8 +1315,21 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        if message.name == "documentReady", message.frameInfo.isMainFrame { documentContentReady(); return }
+        if message.name == "documentReady" {
+            if message.frameInfo.isMainFrame, let generation = message.body as? Int {
+                documentContentReady(generation: generation)
+            }
+            return
+        }
         if message.name == "uiControl", auditScript != nil {
+            if message.body as? String == "auditFrame" {
+                // Inactive WebKit windows can clamp JS timers to one second.
+                // Only the correctness runner uses this clock.
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in
+                    self?.webView.evaluateJavaScript("window.__mdvuAuditFrame?.()")
+                }
+                return
+            }
             if let request = message.body as? [String: Any], let checkpoint = request["checkpoint"] as? String {
                 FileHandle.standardError.write(Data(("mdvu.audit " + checkpoint + "\n").utf8))
                 return
@@ -1308,8 +1396,18 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             if result["idleProbe"] as? Bool == true { checks["rendererReleased"] = !DiagramRenderingService.shared.hasRenderer }
             result["checks"] = checks
             result["passed"] = (result["passed"] as? Bool == true) && checks.values.allSatisfy { $0 }
-            if let path = ProcessInfo.processInfo.environment["MDVU_UI_RESULT_FILE"], let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
-                try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            if let path = ProcessInfo.processInfo.environment["MDVU_UI_RESULT_FILE"] {
+                do {
+                    let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
+                    try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+                } catch {
+                    fail("could not write UI audit result ‘\(path)’: \(error.localizedDescription)")
+                }
+            }
+            if UIAudit.reportOnly {
+                finishedSnapshotRun = true
+                NSApp.terminate(nil)
+                return
             }
             auditFinished = true
             profiler.mark("ui.checked")
@@ -1320,8 +1418,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             DiagramCache.enqueueWrite(key: key, svg: svg)
             return
         }
-        if message.name == "tableOfContents", let body = message.body as? [[String: Any]] {
-            let headings = body.compactMap { item -> TOCHeading? in
+        if message.name == "tableOfContents", let body = message.body as? [String: Any] {
+            guard message.frameInfo.isMainFrame, body["generation"] as? Int == renderGeneration,
+                  let entries = body["entries"] as? [[String: Any]] else { return }
+            let headings = entries.compactMap { item -> TOCHeading? in
                 guard let level = (item["level"] as? NSNumber)?.intValue, let title = item["title"] as? String, let id = item["id"] as? String else { return nil }
                 return TOCHeading(level: level, title: title, id: id)
             }
@@ -1329,12 +1429,14 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             return
         }
         if message.name == "navigationHistory", let body = message.body as? [String: Any], let fragment = body["fragment"] as? String {
-            guard !isNavigatingHistory, let url = currentURL else { return }
-            captureCurrentScrollRatio { [weak self] ratio in
-                guard let self else { return }
-                self.navigationHistory.push(url: url, fragment: fragment, currentScrollRatio: ratio)
-                self.updateBackForwardControls()
+            guard message.frameInfo.isMainFrame, body["generation"] as? Int == renderGeneration,
+                  !isNavigatingHistory, let url = currentURL else { return }
+            let previousIndex = navigationHistory.currentIndex
+            if let y = body["previousY"] as? Double, let height = body["previousHeight"] as? Double, height > 0 {
+                navigationHistory.recordScrollRatio(y / height, at: previousIndex, y: y)
             }
+            navigationHistory.push(url: url, fragment: fragment)
+            updateBackForwardControls()
             return
         }
     }
@@ -1370,7 +1472,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     var canGoForward: Bool { navigationHistory.canGoForward }
 
     private func navigateHistory(step: @escaping (Double?) -> NavigationEntry?) {
+        let index = navigationHistory.currentIndex
         guard let target = step(nil) else { return }
+        if contentReadyGeneration == renderGeneration {
+            recordPosition(at: index)
+        }
         self.restoreNavigationEntry(target)
         self.updateBackForwardControls()
     }
@@ -1389,35 +1495,27 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         isNavigatingHistory = true
         defer { isNavigatingHistory = false }
 
-        if entry.url.standardizedFileURL == currentURL?.standardizedFileURL {
+        if contentReadyGeneration == renderGeneration, entry.url.standardizedFileURL == currentURL?.standardizedFileURL {
             if let fragment = entry.fragment {
                 scrollToFragment(fragment, updateHistory: false)
             } else if let ratio = entry.scrollRatio {
-                webView.evaluateJavaScript(Self.restoreScrollJS(ratio: ratio))
+                webView.evaluateJavaScript(Self.restoreScrollJS(ratio: ratio, y: entry.scrollY))
             } else {
                 webView.evaluateJavaScript("scrollTo(0, 0)")
             }
         } else {
-            if let fragment = entry.fragment {
-                self.pendingFragment = fragment
-                self.pendingScrollRatio = nil
-            } else {
-                self.pendingFragment = nil
-                self.pendingScrollRatio = entry.scrollRatio ?? 0
-            }
-            openDocument(entry.url, isHistoryNavigation: true)
+            openDocument(entry.url, restoring: entry)
         }
     }
 
-    private func captureCurrentScrollRatio(completion: @escaping (Double?) -> Void) {
-        webView.evaluateJavaScript(Self.measureScrollJS) { result, _ in
-            guard let dict = result as? [String: Any],
-                  let y = dict["y"] as? Double,
-                  let h = dict["h"] as? Double, h > 0 else {
-                completion(nil)
-                return
-            }
-            completion(y / h)
+    private func recordPosition(at index: Int) {
+        guard navigationHistory.entries.indices.contains(index) else { return }
+        let entry = navigationHistory.entries[index]
+        webView.evaluateJavaScript(Self.measureScrollJS) { [weak self] result, _ in
+            guard let history = self?.navigationHistory, history.entries.indices.contains(index),
+                  history.entries[index] == entry, let metrics = result as? [String: Any],
+                  let y = metrics["y"] as? Double, let height = metrics["h"] as? Double, height > 0 else { return }
+            history.recordScrollRatio(y / height, at: index, y: y)
         }
     }
 
@@ -1693,6 +1791,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     func controlTextDidChange(_ notification: Notification) {
         guard let field = notification.object as? NSSearchField, field === searchField else { return }
         findWorkItem?.cancel()
+        findRevision += 1
         let query = field.stringValue
         if query.isEmpty {
             clearFind()
@@ -1704,21 +1803,32 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     }
 
     private func performFind(_ query: String) {
+        findWorkItem?.cancel()
+        findWorkItem = nil
         guard !query.isEmpty else {
             clearFind()
             return
         }
         guard let literal = jsLiteral(for: query) else { return }
+        findRevision += 1
+        let revision = findRevision
         webView.evaluateJavaScript("window.__mdvuFind?.search(\(literal))") { [weak self] result, _ in
-            self?.updateFindCounter(result, query: query)
+            guard let self, self.findRevision == revision, self.searchField?.stringValue == query else { return }
+            self.updateFindCounter(result, query: query)
         }
     }
 
     private func stepFind(_ method: String) {
+        guard let query = searchField?.stringValue, !query.isEmpty else { return }
+        if findWorkItem != nil {
+            performFind(query)
+            return
+        }
+        findRevision += 1
+        let revision = findRevision
         webView.evaluateJavaScript("window.__mdvuFind?.\(method)()") { [weak self] result, _ in
-            if let query = self?.searchField?.stringValue, !query.isEmpty {
-                self?.updateFindCounter(result, query: query)
-            }
+            guard let self, self.findRevision == revision, self.searchField?.stringValue == query else { return }
+            self.updateFindCounter(result, query: query)
         }
     }
 
@@ -1726,6 +1836,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private func findPrevious() { stepFind("previous") }
 
     private func clearFind() {
+        findWorkItem?.cancel()
+        findWorkItem = nil
+        findRevision += 1
         searchCountLabel.stringValue = ""
         webView.evaluateJavaScript("window.__mdvuFind?.clear()")
     }

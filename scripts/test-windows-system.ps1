@@ -19,6 +19,7 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 New-Item -ItemType Directory -Force $Output | Out-Null
 $Fixtures = @(Get-ChildItem 'tests/fixtures' -Recurse -File -Filter $FixtureFilter | Sort-Object FullName)
+if ($Fixtures.Count -eq 0) { throw "No Markdown fixtures match $FixtureFilter" }
 $Failures = [Collections.Generic.List[string]]::new()
 $Results = [ordered]@{started=(Get-Date).ToString('o'); computer=$env:COMPUTERNAME; user=$env:USERNAME; os=(Get-CimInstance Win32_OperatingSystem).Caption; cpu=(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name); logicalCPUs=[Environment]::ProcessorCount; session=(Get-Process -Id $PID).SessionId; warmPasses=$WarmPasses; tests=@(); benchmarks=@(); metrics=@()}
 $OldBrowserArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
@@ -146,7 +147,12 @@ public static class MdvuCapture {
             $CheckScript = Join-Path $Profile 'check.js'
             $IdleProbe = if ($Fixture.Name -eq 'test-heavy.md') { 'true' } else { 'false' }
             $FullControls = if ($ControlScope -eq 'all' -or ($ControlScope -eq 'representative' -and $FixtureKey -in $ControlFixtures)) { 'true' } else { 'false' }
-            [IO.File]::WriteAllText($CheckScript, ('window.__mdvuFullControlAudit=' + $FullControls + ';window.__mdvuAuditIdleProbe=' + $IdleProbe + ';window.__mdvuExpectedDiagramErrors=' + $ExpectedJSON + ';' + [Environment]::NewLine + $UISource))
+            $CaseIds = @([regex]::Matches([IO.File]::ReadAllText($Fixture.FullName), '(?m)^## (D\d{3})\b') |
+                ForEach-Object { $_.Groups[1].Value })
+            $CaseJSON = ConvertTo-Json -InputObject $CaseIds -Compress
+            $RequireAll = if ($FixtureKey -in @('test-diagrams.md','runtime/plantuml-stdlib.md')) { 'true' } else { 'false' }
+            $Content = "window.__mdvuExpectedContentCases=$CaseJSON;window.__mdvuExpectedRenderedContentCases=$CaseJSON;window.__mdvuRequireAllDiagrams=$RequireAll;"
+            [IO.File]::WriteAllText($CheckScript, ($Content + 'window.__mdvuFullControlAudit=' + $FullControls + ';window.__mdvuAuditIdleProbe=' + $IdleProbe + ';window.__mdvuExpectedDiagramErrors=' + $ExpectedJSON + ';' + [Environment]::NewLine + $UISource))
             $env:MDVU_UI_SCRIPT = $CheckScript
             $UIResult = Join-Path $Output ($Fixture.BaseName+'-ui.json')
             Remove-Item $UIResult -ErrorAction SilentlyContinue

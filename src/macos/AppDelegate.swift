@@ -2,12 +2,13 @@ import AppKit
 import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let arguments: [String]
+    private let options: CLIOptions
     private var windows: [DocumentWindowController] = []
     private var documents: [String: DocumentWindowController] = [:]
     private let profiler = StartupProfiler()
 
-    init(arguments: [String]) { self.arguments = arguments }
+    init(options: CLIOptions) { self.options = options }
+    convenience init(arguments: [String]) { self.init(options: CLIOptions.parse(arguments)) }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         profiler.mark("application.initialized")
@@ -20,23 +21,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("mdvu-renders-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
         try? FileManager.default.removeItem(at: tempDir)
+        if options.snapshotPath != nil && !windows.contains(where: \.finishedSnapshotRun) {
+            fail("snapshot run ended before producing a result")
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let options = CLIOptions.parse(arguments)
         if options.paths.isEmpty {
             if windows.isEmpty { openPanel(nil) }
         } else {
             options.paths.forEach { open(URL(fileURLWithPath: $0).standardizedFileURL, options: options) }
         }
-        NSApp.activate(ignoringOtherApps: true)
+        if !UIAudit.reportOnly { NSApp.activate(ignoringOtherApps: true) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
-        let options = CLIOptions.parse(arguments)
         let filesToOpen = filenames.filter { !$0.hasPrefix("-") }
         filesToOpen.forEach { open(URL(fileURLWithPath: $0).standardizedFileURL, options: options) }
         sender.reply(toOpenOrPrint: .success)
@@ -57,7 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         profiler.mark("open.received")
         let key = url.standardizedFileURL.path
         if let existing = documents[key] {
-            existing.showWindow(nil); existing.window?.makeKeyAndOrderFront(nil); return
+            existing.showWindow(nil)
+            return
         }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
@@ -83,10 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showError(_ message: String) {
-        let options = CLIOptions.parse(arguments)
         if options.snapshotPath != nil {
             FileHandle.standardError.write(Data("mdvu: \(message)\n".utf8))
-            return
+            exit(EXIT_FAILURE)
         }
         let alert = NSAlert(); alert.messageText = "mdvu"; alert.informativeText = message; alert.runModal()
     }

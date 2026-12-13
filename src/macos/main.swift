@@ -2,18 +2,34 @@ import AppKit
 import Darwin
 
 let arguments = Array(CommandLine.arguments.dropFirst())
-if arguments.contains("--help") || arguments.contains("-h") {
+let options = CLIOptions.parse(arguments)
+func fail(_ error: String) -> Never {
+    fputs("mdvu: \(error)\n", stderr)
+    exit(EXIT_FAILURE)
+}
+if let error = options.argumentError { fail(error) }
+if options.showHelp {
     print(CLIOptions.usage)
     exit(EXIT_SUCCESS)
 }
-if arguments.contains("--version") || arguments.contains("-v") {
+if options.showVersion {
     print("mdvu \(AppBundle.version)")
     exit(EXIT_SUCCESS)
 }
-let options = CLIOptions.parse(arguments)
+if options.snapshotPath != nil && (options.paths.count != 1 || options.isHeadless || options.benchmark) {
+    fail("--snapshot requires one input file and cannot be combined with headless export")
+}
+if options.snapshotPath != nil, !UIAudit.reportOnly, UIAudit.screenIsLocked {
+    fail("cannot capture a snapshot while the screen is locked")
+}
+if let output = options.outputPath ?? options.snapshotPath {
+    for input in options.paths where input != "-" && CLIOptions.sameFile(input, output) {
+        fail("output would overwrite the input document")
+    }
+}
 guard MdvuCoreBridge.shared.isAvailable else {
     let message = "mdvu-core is missing or incompatible. Rebuild or reinstall mdvu."
-    if options.isHeadless || arguments.contains("--benchmark") {
+    if options.isHeadless || options.benchmark {
         fputs("mdvu: \(message)\n", stderr)
     } else {
         _ = NSApplication.shared
@@ -25,7 +41,7 @@ guard MdvuCoreBridge.shared.isAvailable else {
     }
     exit(EXIT_FAILURE)
 }
-if let status = BenchmarkRunner.runIfRequested(arguments, options: options) { exit(status) }
+if let status = BenchmarkRunner.runIfRequested(options: options) { exit(status) }
 
 // Headless CLI execution (no GUI window)
 if options.isHeadless {
@@ -55,6 +71,14 @@ if options.isHeadless {
     let docTitle = options.title ?? defaultTitle
     let dialectStr = options.dialect.rawValue
 
+    if options.outputTOC {
+        guard let json = MdvuCoreBridge.shared.tocJSON(source: inputContent, dialect: dialectStr, explicit: options.isDialectExplicit) else {
+            fail("could not generate table of contents")
+        }
+        print(json)
+        exit(EXIT_SUCCESS)
+    }
+
     if let rendered = MdvuCoreBridge.shared.render(
            source: inputContent,
            title: docTitle,
@@ -66,11 +90,6 @@ if options.isHeadless {
            isDialectExplicit: options.isDialectExplicit,
            enableDiagrams: options.mermaid
        ) {
-        if options.outputTOC {
-            print(rendered.tocJSON)
-            exit(EXIT_SUCCESS)
-        }
-
         if let outPath = options.outputPath {
             do {
                 try rendered.html.write(toFile: outPath, atomically: true, encoding: .utf8)
@@ -91,7 +110,7 @@ if options.isHeadless {
 
 let app = NSApplication.shared
 WebKitPrewarmer.prewarm()
-let delegate = AppDelegate(arguments: arguments)
+let delegate = AppDelegate(options: options)
 app.delegate = delegate
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(UIAudit.reportOnly ? .accessory : .regular)
 app.run()

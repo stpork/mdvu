@@ -53,14 +53,14 @@ final class FileWatcher {
         return true
     }
 
-    private func rearm() {
+    private func rearm(delay: Int = 250) {
         guard !isInvalidated else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
             guard let self, !self.isInvalidated else { return }
             if self.startWatching() {
                 self.changed()
             } else {
-                self.rearm()
+                self.rearm(delay: min(delay * 2, 8_000))
             }
         }
     }

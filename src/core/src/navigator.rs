@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -404,6 +404,10 @@ impl<T: Clone + PartialEq> NavigationHistory<T> {
         None
     }
 
+    pub fn current_index(&self) -> Option<usize> {
+        self.index
+    }
+
     pub fn current(&self) -> Option<&T> {
         self.index.and_then(|i| self.entries.get(i))
     }
@@ -426,9 +430,42 @@ pub fn compute_diagram_cache_key(renderer: &str, theme: &str, source: &str) -> S
     out
 }
 
+#[derive(Default)]
+struct SvgMemory {
+    values: HashMap<String, String>,
+    order: VecDeque<String>,
+    bytes: usize,
+}
+
+impl SvgMemory {
+    // FIFO keeps cache hits read-only under the shared lock. Replacing a
+    // value moves it to the tail and accounts for its old allocation once.
+    fn insert(&mut self, key: &str, svg: &str) {
+        const MAX_BYTES: usize = 16 * 1024 * 1024;
+        if svg.len() > MAX_BYTES {
+            return;
+        }
+        if let Some(old) = self.values.remove(key) {
+            self.bytes -= old.len();
+            self.order.retain(|entry| entry != key);
+        }
+        while self.values.len() >= 128 || self.bytes + svg.len() > MAX_BYTES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(old) = self.values.remove(&oldest) {
+                self.bytes -= old.len();
+            }
+        }
+        self.bytes += svg.len();
+        self.order.push_back(key.to_owned());
+        self.values.insert(key.to_owned(), svg.to_owned());
+    }
+}
+
 pub struct DiagramCache {
     dir: PathBuf,
-    memory: RwLock<HashMap<String, String>>,
+    memory: RwLock<SvgMemory>,
 }
 
 static GLOBAL_DIAGRAM_CACHE: LazyLock<DiagramCache> = LazyLock::new(DiagramCache::new);
@@ -443,7 +480,7 @@ impl DiagramCache {
         let _ = fs::create_dir_all(&base);
         Self {
             dir: base,
-            memory: RwLock::new(HashMap::new()),
+            memory: RwLock::new(SvgMemory::default()),
         }
     }
 
@@ -500,7 +537,7 @@ impl DiagramCache {
             return None;
         }
         if let Ok(guard) = self.memory.read() {
-            if let Some(svg) = guard.get(key) {
+            if let Some(svg) = guard.values.get(key) {
                 return Some(svg.clone());
             }
         }
@@ -518,14 +555,7 @@ impl DiagramCache {
 
     fn remember(&self, key: &str, svg: &str) {
         if let Ok(mut guard) = self.memory.write() {
-            // Replacing a cached SVG consumes neither another slot nor its old bytes.
-            guard.remove(key);
-            if guard.len() >= 128
-                || guard.values().map(String::len).sum::<usize>() + svg.len() > 16 * 1024 * 1024
-            {
-                guard.clear();
-            }
-            guard.insert(key.to_string(), svg.to_string());
+            guard.insert(key, svg);
         }
     }
 
@@ -633,25 +663,37 @@ mod tests {
     fn replacing_cached_diagrams_preserves_other_entries_and_limits() {
         let cache = DiagramCache {
             dir: PathBuf::new(),
-            memory: RwLock::new(HashMap::new()),
+            memory: RwLock::new(SvgMemory::default()),
         };
         for n in 0..128 {
             cache.remember(&n.to_string(), "<svg></svg>");
         }
         cache.remember("0", "<svg>updated</svg>");
-        assert_eq!(cache.memory.read().unwrap().len(), 128);
-        assert_eq!(cache.memory.read().unwrap()["0"], "<svg>updated</svg>");
+        assert_eq!(cache.memory.read().unwrap().values.len(), 128);
+        assert_eq!(
+            cache.memory.read().unwrap().values["0"],
+            "<svg>updated</svg>"
+        );
         cache.remember("128", "<svg></svg>");
-        assert_eq!(cache.memory.read().unwrap().len(), 1);
+        {
+            let memory = cache.memory.read().unwrap();
+            assert_eq!(memory.values.len(), 128);
+            assert!(!memory.values.contains_key("1"));
+            assert_eq!(memory.values["0"], "<svg>updated</svg>");
+        }
 
-        cache.memory.write().unwrap().clear();
+        *cache.memory.write().unwrap() = SvgMemory::default();
         let svg = "x".repeat(8 * 1024 * 1024);
         cache.remember("a", &svg);
         cache.remember("b", &svg);
         cache.remember("a", &svg);
-        assert_eq!(cache.memory.read().unwrap().len(), 2);
+        assert_eq!(cache.memory.read().unwrap().values.len(), 2);
         cache.remember("c", "x");
-        assert_eq!(cache.memory.read().unwrap().len(), 1);
+        let memory = cache.memory.read().unwrap();
+        assert_eq!(memory.values.len(), 2);
+        assert!(memory.values.contains_key("a"));
+        assert!(!memory.values.contains_key("b"));
+        assert_eq!(memory.bytes, svg.len() + 1);
     }
 
     #[test]

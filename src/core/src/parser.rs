@@ -20,6 +20,7 @@ pub struct RenderedDocument {
     pub body: String,
     pub title: Option<String>,
     pub toc: Vec<TocEntry>,
+    /// Runtime flags are set only for diagrams still awaiting an SVG.
     pub has_mermaid: bool,
     pub has_plantuml: bool,
     pub has_math: bool,
@@ -78,7 +79,7 @@ fn strip_html_tags(input: &str) -> String {
     out
 }
 
-fn base_slug(title: &str) -> String {
+pub(crate) fn base_slug(title: &str) -> String {
     let clean: String = title
         .chars()
         .filter(|c| c.is_alphanumeric() || c.is_whitespace() || *c == '-' || *c == '_')
@@ -121,6 +122,118 @@ pub struct MarkdownParser {
     pub enable_diagrams: bool,
 }
 
+fn diagram(renderer: &str, theme: &str, source: &str, needs_engine: &mut bool) -> Event<'static> {
+    let key = compute_diagram_cache_key(renderer, theme, source);
+    let html = if let Some(svg) = DiagramCache::global().read(&key) {
+        format!(
+            r#"<figure class="diagram diagram-rendered" data-renderer="{renderer}" data-cache-key="{key}">{svg}</figure>"#
+        )
+    } else {
+        *needs_engine = true;
+        format!(
+            r#"<figure class="diagram diagram-pending" data-renderer="{renderer}" data-cache-key="{key}"><pre>{}</pre><div class="diagram-status">Rendering diagram…</div></figure>"#,
+            escape_html(source)
+        )
+    };
+    Event::Html(html.into())
+}
+
+fn linkify_text<'a>(finder: &linkify::LinkFinder, text: CowStr<'a>) -> Event<'a> {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let mut last = 0;
+    for link in finder.links(&text) {
+        let raw = link.as_str();
+        let prefix = if *link.kind() == linkify::LinkKind::Email {
+            "mailto:"
+        } else if raw.starts_with("www.") {
+            "https://"
+        } else if raw.contains("://") {
+            ""
+        } else {
+            continue;
+        };
+        out.push_str(&escape_html(&text[last..link.start()]));
+        let label = escape_html(raw);
+        let _ = write!(out, r#"<a href="{prefix}{label}">{label}</a>"#);
+        last = link.end();
+    }
+    if last == 0 {
+        return Event::Text(text);
+    }
+    out.push_str(&escape_html(&text[last..]));
+    Event::Html(out.into())
+}
+
+#[derive(Default)]
+struct Headings {
+    level: Option<HeadingLevel>,
+    text: String,
+    explicit: Option<String>,
+    entries: Vec<TocEntry>,
+    counts: HashMap<String, usize>,
+    used: HashSet<String>,
+}
+
+impl Headings {
+    fn observe(&mut self, event: &Event<'_>) {
+        match event {
+            Event::Start(Tag::Heading { level, id, .. }) => {
+                self.level = Some(*level);
+                self.explicit = id.as_ref().map(ToString::to_string);
+                self.text.clear();
+            }
+            Event::Text(text) | Event::Code(text) if self.level.is_some() => {
+                self.text.push_str(text)
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                let Some(level) = self.level.take() else {
+                    return;
+                };
+                let title = self.text.trim().to_owned();
+                let base = self.explicit.take().unwrap_or_else(|| base_slug(&title));
+                let count = self.counts.entry(base.clone()).or_default();
+                let id = loop {
+                    let id = if *count == 0 {
+                        base.clone()
+                    } else {
+                        format!("{base}-{count}")
+                    };
+                    *count += 1;
+                    if self.used.insert(id.clone()) {
+                        break id;
+                    }
+                };
+                self.entries.push(TocEntry {
+                    level: level as u8,
+                    title,
+                    id,
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+fn events(source: &str) -> Parser<'_> {
+    Parser::new_ext(
+        source,
+        Options::ENABLE_TABLES
+            | Options::ENABLE_FOOTNOTES
+            | Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_HEADING_ATTRIBUTES,
+    )
+}
+
+pub(crate) fn headings_only(source: &str) -> Vec<TocEntry> {
+    let mut headings = Headings::default();
+    for event in events(source) {
+        headings.observe(&event);
+    }
+    headings.entries
+}
+
 impl MarkdownParser {
     pub fn new(diagram_theme: &str) -> Self {
         Self {
@@ -137,198 +250,154 @@ impl MarkdownParser {
     }
 
     pub fn render(&self, source: &str) -> RenderedDocument {
-        let mut options = Options::empty();
-        options.insert(Options::ENABLE_TABLES);
-        options.insert(Options::ENABLE_FOOTNOTES);
-        options.insert(Options::ENABLE_STRIKETHROUGH);
-        options.insert(Options::ENABLE_TASKLISTS);
-        options.insert(Options::ENABLE_HEADING_ATTRIBUTES);
-
-        let parser = Parser::new_ext(source, options);
-
+        let mut headings = Headings::default();
         let mut inside_code_block: Option<String> = None;
         let mut code_buffer = String::new();
 
-        let mut current_heading_level: Option<HeadingLevel> = None;
-        let mut current_heading_text = String::new();
-        let mut current_heading_id: Option<String> = None;
-        let mut toc = Vec::new();
-        let mut doc_title: Option<String> = None;
-        let mut slug_counts: HashMap<String, usize> = HashMap::new();
-        let mut used_slug_ids: HashSet<String> = HashSet::new();
-
         let mut has_mermaid = false;
         let mut has_plantuml = false;
-        let mut has_math = FastScan::contains_token(source, "math-inline")
-            || FastScan::contains_token(source, "math-display");
-
+        let mut has_math = false;
+        let mut in_math = false;
+        let mut in_anchor = false;
         let diagram_theme = &self.diagram_theme;
         let enable_diagrams = self.enable_diagrams;
 
         let mut link_depth = 0usize;
-        let stream = parser.filter_map(|event| match event {
-            Event::Html(raw) => Some(Event::Html(apply_tagfilter(raw))),
-            Event::InlineHtml(raw) => Some(Event::InlineHtml(apply_tagfilter(raw))),
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang))) => {
-                inside_code_block = Some(lang.to_string());
-                code_buffer.clear();
-                None
-            }
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => {
-                inside_code_block = Some(String::new());
-                code_buffer.clear();
-                None
-            }
-            Event::End(TagEnd::CodeBlock) => {
-                let lang = inside_code_block.take()?;
-                let clean_lang = lang.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
-                let trimmed_code = code_buffer.trim_matches(|c| c == '\n' || c == '\r');
-
-                if enable_diagrams && (clean_lang == "mermaid" || clean_lang == "zenuml") {
-                    let diagram_source = if clean_lang == "zenuml"
-                        && trimmed_code.lines().next().map(str::trim) != Some("zenuml")
+        let mut finder = linkify::LinkFinder::new();
+        finder.url_must_have_scheme(false);
+        finder.kinds(&[linkify::LinkKind::Url, linkify::LinkKind::Email]);
+        let stream = events(source).filter_map(|event| {
+            headings.observe(&event);
+            match event {
+                Event::Html(raw) => {
+                    has_math |= raw.contains("<div class=\"math-display\">")
+                        || raw.contains("<span class=\"math-inline\">");
+                    Some(Event::Html(apply_tagfilter(raw)))
+                }
+                Event::InlineHtml(raw) => {
+                    if raw.starts_with("<span class=\"math-inline\">")
+                        || raw.starts_with("<div class=\"math-display\">")
                     {
-                        CowStr::from(format!("zenuml\n{trimmed_code}"))
-                    } else {
-                        CowStr::from(trimmed_code)
-                    };
-                    has_mermaid = true;
-                    let key = compute_diagram_cache_key("mermaid", diagram_theme, &diagram_source);
-                    let html = if let Some(svg) = DiagramCache::global().read(&key) {
-                        format!(
-                            "<figure class=\"diagram diagram-rendered\" data-renderer=\"mermaid\" data-cache-key=\"{key}\">{svg}</figure>"
+                        has_math = true;
+                        in_math = true;
+                    } else if in_math && matches!(raw.as_ref(), "</span>" | "</div>") {
+                        in_math = false;
+                    } else if raw.get(..2).is_some_and(|s| s.eq_ignore_ascii_case("<a"))
+                        && raw
+                            .as_bytes()
+                            .get(2)
+                            .is_some_and(|c| *c == b'>' || c.is_ascii_whitespace())
+                    {
+                        in_anchor = true;
+                    } else if raw.eq_ignore_ascii_case("</a>") {
+                        in_anchor = false;
+                    }
+                    Some(Event::InlineHtml(apply_tagfilter(raw)))
+                }
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang))) => {
+                    inside_code_block = Some(lang.to_string());
+                    code_buffer.clear();
+                    None
+                }
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => {
+                    inside_code_block = Some(String::new());
+                    code_buffer.clear();
+                    None
+                }
+                Event::End(TagEnd::CodeBlock) => {
+                    let lang = inside_code_block.take()?;
+                    let clean_lang = lang
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let trimmed_code = code_buffer.trim_matches(|c| c == '\n' || c == '\r');
+
+                    if enable_diagrams && (clean_lang == "mermaid" || clean_lang == "zenuml") {
+                        let diagram_source = if clean_lang == "zenuml"
+                            && trimmed_code.lines().next().map(str::trim) != Some("zenuml")
+                        {
+                            CowStr::from(format!("zenuml\n{trimmed_code}"))
+                        } else {
+                            CowStr::from(trimmed_code)
+                        };
+                        Some(diagram(
+                            "mermaid",
+                            diagram_theme,
+                            &diagram_source,
+                            &mut has_mermaid,
+                        ))
+                    } else if enable_diagrams
+                        && matches!(
+                            clean_lang.as_str(),
+                            "plantuml" | "puml" | "dot" | "graphviz"
                         )
+                    {
+                        let source = if matches!(clean_lang.as_str(), "dot" | "graphviz") {
+                            CowStr::from(format!("@startdot\n{trimmed_code}\n@enddot"))
+                        } else {
+                            CowStr::from(trimmed_code)
+                        };
+                        Some(diagram(
+                            "plantuml",
+                            diagram_theme,
+                            &source,
+                            &mut has_plantuml,
+                        ))
+                    } else if clean_lang == "math" || clean_lang == "latex" || clean_lang == "katex"
+                    {
+                        has_math = true;
+                        let html = format!(
+                            "<div class=\"math-display\">{}</div>",
+                            escape_html(trimmed_code)
+                        );
+                        Some(Event::Html(html.into()))
                     } else {
-                        format!(
-                            "<figure class=\"diagram diagram-pending\" data-renderer=\"mermaid\" data-cache-key=\"{key}\"><pre>{}</pre><div class=\"diagram-status\">Rendering diagram…</div></figure>",
-                            escape_html(&diagram_source)
-                        )
-                    };
-                    Some(Event::Html(html.into()))
-                } else if enable_diagrams
-                    && matches!(clean_lang.as_str(), "plantuml" | "puml" | "dot" | "graphviz")
+                        let class_attr = if clean_lang.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" class=\"language-{}\"", escape_html(&clean_lang))
+                        };
+                        let html = format!(
+                            "<pre><code{class_attr}>{}</code></pre>",
+                            escape_html(&code_buffer)
+                        );
+                        Some(Event::Html(html.into()))
+                    }
+                }
+                Event::Text(ref text) if inside_code_block.is_some() => {
+                    code_buffer.push_str(text);
+                    None
+                }
+                Event::Start(Tag::Link { .. } | Tag::Image { .. }) => {
+                    link_depth += 1;
+                    Some(event)
+                }
+                Event::End(TagEnd::Link | TagEnd::Image) => {
+                    link_depth = link_depth.saturating_sub(1);
+                    Some(event)
+                }
+                Event::Text(text)
+                    if link_depth == 0
+                        && !in_anchor
+                        && !in_math
+                        && headings.level.is_none()
+                        && memchr::memchr3(b'@', b'.', b':', text.as_bytes()).is_some() =>
                 {
-                    has_plantuml = true;
-                    let source = if matches!(clean_lang.as_str(), "dot" | "graphviz") {
-                        CowStr::from(format!("@startdot\n{trimmed_code}\n@enddot"))
-                    } else {
-                        CowStr::from(trimmed_code)
-                    };
-                    let key = compute_diagram_cache_key("plantuml", diagram_theme, &source);
-                    let html = if let Some(svg) = DiagramCache::global().read(&key) {
-                        format!(
-                            "<figure class=\"diagram diagram-rendered\" data-renderer=\"plantuml\" data-cache-key=\"{key}\">{svg}</figure>"
-                        )
-                    } else {
-                        format!(
-                            "<figure class=\"diagram diagram-pending\" data-renderer=\"plantuml\" data-cache-key=\"{key}\"><pre>{}</pre><div class=\"diagram-status\">Rendering diagram…</div></figure>",
-                            escape_html(&source)
-                        )
-                    };
-                    Some(Event::Html(html.into()))
-                } else if clean_lang == "math" || clean_lang == "latex" || clean_lang == "katex" {
-                    has_math = true;
-                    let html = format!(
-                        "<div class=\"math-display\">{}</div>",
-                        escape_html(trimmed_code)
-                    );
-                    Some(Event::Html(html.into()))
-                } else {
-                    let class_attr = if clean_lang.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" class=\"language-{}\"", escape_html(&clean_lang))
-                    };
-                    let html = format!(
-                        "<pre><code{class_attr}>{}</code></pre>",
-                        escape_html(trimmed_code)
-                    );
-                    Some(Event::Html(html.into()))
+                    Some(linkify_text(&finder, text))
                 }
+                _ => Some(event),
             }
-            Event::Text(ref text) if inside_code_block.is_some() => {
-                code_buffer.push_str(text);
-                None
-            }
-            Event::Start(Tag::Heading { level, ref id, .. }) => {
-                current_heading_id = id.as_ref().map(ToString::to_string);
-                current_heading_level = Some(level);
-                current_heading_text.clear();
-                Some(event)
-            }
-            Event::End(TagEnd::Heading(_)) => {
-                if let Some(level) = current_heading_level.take() {
-                    let title = current_heading_text.trim().to_string();
-                    let base = current_heading_id.take().unwrap_or_else(|| base_slug(&title));
-                    let mut count = *slug_counts.get(&base).unwrap_or(&0);
-                    let mut id = if count == 0 {
-                        base.clone()
-                    } else {
-                        format!("{base}-{count}")
-                    };
-                    while used_slug_ids.contains(&id) {
-                        count += 1;
-                        id = format!("{base}-{count}");
-                    }
-                    slug_counts.insert(base, count + 1);
-                    used_slug_ids.insert(id.clone());
-
-                    let lvl_num = match level {
-                        HeadingLevel::H1 => 1,
-                        HeadingLevel::H2 => 2,
-                        HeadingLevel::H3 => 3,
-                        HeadingLevel::H4 => 4,
-                        HeadingLevel::H5 => 5,
-                        HeadingLevel::H6 => 6,
-                    };
-
-                    if lvl_num == 1 && doc_title.is_none() && !title.is_empty() {
-                        doc_title = Some(title.clone());
-                    }
-
-                    toc.push(TocEntry {
-                        level: lvl_num,
-                        title,
-                        id,
-                    });
-                }
-                Some(event)
-            }
-            Event::Text(ref text) if current_heading_level.is_some() => {
-                current_heading_text.push_str(text);
-                Some(event)
-            }
-            Event::Code(ref text) if current_heading_level.is_some() => {
-                current_heading_text.push_str(text);
-                Some(event)
-            }
-            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => { link_depth += 1; Some(event) }
-            Event::End(TagEnd::Link | TagEnd::Image) => { link_depth = link_depth.saturating_sub(1); Some(event) }
-            Event::Text(text) if link_depth == 0 => {
-                let mut finder = linkify::LinkFinder::new();
-                finder.url_must_have_scheme(false);
-                finder.kinds(&[linkify::LinkKind::Url, linkify::LinkKind::Email]);
-                let links: Vec<_> = finder.links(&text).filter(|link| *link.kind() == linkify::LinkKind::Email || link.as_str().starts_with("www.") || link.as_str().contains("://")).collect();
-                if links.is_empty() { Some(Event::Text(text)) } else {
-                    let mut out = String::new(); let mut last = 0;
-                    for link in links {
-                        out.push_str(&escape_html(&text[last..link.start()]));
-                        let raw = link.as_str();
-                        let href = if *link.kind() == linkify::LinkKind::Email { format!("mailto:{raw}") }
-                            else if raw.starts_with("www.") { format!("https://{raw}") } else { raw.to_string() };
-                        out.push_str(&format!("<a href=\"{}\">{}</a>", escape_html(&href), escape_html(raw)));
-                        last = link.end();
-                    }
-                    out.push_str(&escape_html(&text[last..]));
-                    Some(Event::Html(out.into()))
-                }
-            }
-            _ => Some(event),
         });
 
         let mut html_out = String::with_capacity(source.len() + source.len() / 2);
         html::push_html(&mut html_out, stream);
 
+        let toc = headings.entries;
+        let mut doc_title = toc
+            .iter()
+            .find(|h| h.level == 1 && !h.title.is_empty())
+            .map(|h| h.title.clone());
         let final_body = Self::replace_callout_blocks(html_out);
 
         if doc_title.is_none()
@@ -429,6 +498,19 @@ impl MarkdownParser {
                 .trim()
                 .to_ascii_lowercase();
 
+            let fold = callout_type.ends_with(['+', '-']);
+            let open = if callout_type.ends_with('+') {
+                " open"
+            } else {
+                ""
+            };
+            let callout_type = callout_type.trim_end_matches(['+', '-']);
+            if callout_type.is_empty() || !callout_type.bytes().all(|b| b.is_ascii_alphabetic()) {
+                result.push_str(&input[cursor..marker_end]);
+                cursor = marker_end;
+                continue;
+            }
+
             let Some(p_end_rel) = input[strong_end_pos..bq_end_pos].find("</p>") else {
                 result.push_str(&input[cursor..marker_end]);
                 cursor = marker_end;
@@ -454,8 +536,13 @@ impl MarkdownParser {
             };
 
             result.push_str(&input[cursor..bq_start]);
+            let (container, heading) = if fold {
+                ("details", "summary")
+            } else {
+                ("aside", "div")
+            };
             result.push_str(&format!(
-                "<aside class=\"callout callout-{callout_type}\"><div class=\"callout-title\">{title}</div><div>{processed_body}</div></aside>"
+                "<{container} class=\"callout callout-{callout_type}\"{open}><{heading} class=\"callout-title\">{title}</{heading}><div>{processed_body}</div></{container}>"
             ));
 
             cursor = bq_end_pos + 13;

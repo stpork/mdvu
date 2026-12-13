@@ -864,12 +864,19 @@ pub fn build_gui_html(
   }});
 
   // Fast in-place document update (preserves shell, sidebars, and loaded JS runtimes)
+  const historyPositions = [];
+  let activeHistoryIndex = null, updateSequence = 0;
   window.__mdvuUpdateDocument = (payload) => {{
+    const sequence = ++updateSequence;
     const mainEl = document.getElementById('mdvu-main-content');
     const maxScroll = mainEl ? Math.max(1, mainEl.scrollHeight - mainEl.clientHeight) : 1;
-    const prevRatio = (payload.preserveScroll && mainEl)
-      ? (mainEl.scrollTop / maxScroll)
-      : 0;
+    const prevRatio = mainEl ? mainEl.scrollTop / maxScroll : 0;
+    if (activeHistoryIndex != null) historyPositions[activeHistoryIndex] = mainEl?.scrollTop ?? 0;
+    activeHistoryIndex = payload.historyIndex;
+    if (activeHistoryIndex != null && !payload.historyNavigation && !payload.preserveScroll) {{
+      historyPositions.length = activeHistoryIndex;
+    }}
+    const restoredY = payload.historyNavigation ? (historyPositions[activeHistoryIndex] ?? 0) : 0;
 
     if (payload.baseUrl !== undefined) {{
       let baseEl = document.querySelector('head base');
@@ -904,7 +911,7 @@ pub fn build_gui_html(
     if (payload.currentPath !== undefined) {{
       window.__mdvuCurrentPath = payload.currentPath;
     }}
-    renderVault(window.__mdvuInitialVault, window.__mdvuCurrentPath);
+    if (!payload.preserveScroll || payload.vaultItems) renderVault(window.__mdvuInitialVault, window.__mdvuCurrentPath);
 
     if (payload.canBack !== undefined && payload.canFwd !== undefined) {{
       window.__mdvuUpdateHistory(payload.canBack, payload.canFwd);
@@ -921,11 +928,12 @@ pub fn build_gui_html(
     }}
 
     requestAnimationFrame(() => {{
+      if (sequence !== updateSequence) return;
       if (payload.fragment && window.__mdvuScrollToFragment) {{
         window.__mdvuScrollToFragment(payload.fragment, false);
       }} else if (mainEl) {{
         const newMax = Math.max(1, mainEl.scrollHeight - mainEl.clientHeight);
-        mainEl.scrollTop = payload.preserveScroll ? (newMax * prevRatio) : 0;
+        mainEl.scrollTo({{top:payload.preserveScroll ? newMax * prevRatio : restoredY, behavior:'instant'}});
       }}
     }});
   }};

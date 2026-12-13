@@ -227,3 +227,54 @@ extension AuditRegressionTests {
         #expect(missing as? Bool == false)
     }
 }
+
+extension AuditRegressionTests {
+    @MainActor @Test func rapidDocumentSwitchKeepsEachWindowOnItsOwnDocument() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let a = directory.appendingPathComponent("a.md")
+        let b = directory.appendingPathComponent("b.md")
+        let text = String(repeating: "Paragraph for scrolling.\n\n", count: 100)
+        try ("# Alpha\n\n" + text + "## Target\n\n" + text).write(to: a, atomically: true, encoding: .utf8)
+        try ("# Beta\n\n" + text).write(to: b, atomically: true, encoding: .utf8)
+        let first = DocumentWindowController(url: a, directoryMode: false, options: .default, profiler: StartupProfiler())
+        let second = DocumentWindowController(url: b, directoryMode: false, options: .default, profiler: StartupProfiler())
+        defer { first.close(); second.close() }
+
+        func findWebView(_ view: NSView) -> WKWebView? {
+            (view as? WKWebView) ?? view.subviews.lazy.compactMap(findWebView).first
+        }
+        let firstView = try #require(first.window?.contentView.flatMap(findWebView))
+        let secondView = try #require(second.window?.contentView.flatMap(findWebView))
+        func wait(_ view: WKWebView, for heading: String, scroll: (Int) -> Bool = { _ in true }) async throws {
+            for _ in 0..<120 {
+                let state = try? await view.evaluateJavaScriptValue("""
+                    [document.querySelector('article h1')?.id ?? '', Math.round(window.scrollY)]
+                    """) as? [Any]
+                if let state, state.first as? String == heading, let y = state.last as? Int, scroll(y) { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            Issue.record("WebView did not settle on \(heading)")
+        }
+
+        try await wait(firstView, for: "alpha")
+        try await wait(secondView, for: "beta")
+        _ = try await firstView.evaluateJavaScriptValue("scrollTo({top:1200,behavior:'instant'}); true")
+        first.openDocument(b)
+        try await wait(firstView, for: "beta", scroll: { $0 == 0 })
+        first.goBack()
+        try await wait(firstView, for: "alpha", scroll: { abs($0 - 1200) < 100 })
+
+        let anchored = try #require(URL(string: a.absoluteString + "#target"))
+        first.openDocument(anchored)
+        first.openDocument(b)
+        first.goBack()
+        try await wait(firstView, for: "alpha", scroll: { $0 > 2500 })
+        first.goForward()
+        try await wait(firstView, for: "beta", scroll: { $0 == 0 })
+        try await wait(secondView, for: "beta", scroll: { $0 == 0 })
+        #expect(first.window?.representedURL == b)
+        #expect(second.window?.representedURL == b)
+    }
+}
