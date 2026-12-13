@@ -115,8 +115,29 @@ class NativeCLI(unittest.TestCase):
                 self.assertTrue(link.is_symlink())
                 self.assertIn("<h1>File</h1>", target.read_text(encoding="utf-8"))
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows atomic export")
-    def test_failed_export_cleans_up_its_temporary_file(self):
+    @unittest.skipUnless(sys.platform == "win32", "Windows file permissions")
+    def test_export_preserves_existing_output_permissions(self):
+        target = self.root / "protected.html"
+        old_marker = "Previous export."
+        target.write_text(old_marker * 8000, encoding="utf-8")
+        inherited_acl = subprocess.check_output(["icacls", target], timeout=30)
+        subprocess.run(["icacls", target, "/inheritancelevel:d"], check=True,
+                       capture_output=True, timeout=30)
+        # Deny anonymous reads without changing the runner account's access.
+        subprocess.run(["icacls", target, "/deny", "*S-1-5-7:R"], check=True,
+                       capture_output=True, timeout=30)
+        protected_acl = subprocess.check_output(["icacls", target], timeout=30)
+        self.assertNotEqual(protected_acl, inherited_acl)
+
+        self.run_cli("# Private export", "-o", target)
+
+        html = target.read_text(encoding="utf-8")
+        self.assertIn("<h1>Private export</h1>", html)
+        self.assertNotIn(old_marker, html)
+        self.assertEqual(subprocess.check_output(["icacls", target], timeout=30), protected_acl)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows file export")
+    def test_failed_export_leaves_no_temporary_file(self):
         target = self.root / "output.html"
         target.mkdir()
         entries = set(self.root.iterdir())

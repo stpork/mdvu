@@ -174,8 +174,7 @@ fn open_external_url(url: &str) {
     }
 }
 
-// Follow an output symlink like fs::write did, while publishing the new
-// contents atomically in the target directory.
+// Resolve symlinks so a new export is published in the target directory.
 fn resolve_export_target(mut output: PathBuf) -> io::Result<PathBuf> {
     for _ in 0..40 {
         match fs::symlink_metadata(&output) {
@@ -201,21 +200,70 @@ fn resolve_export_target(mut output: PathBuf) -> io::Result<PathBuf> {
     Err(io::Error::other("too many symbolic links in output path"))
 }
 
+fn export_html(output: PathBuf, input: Option<fs::File>, html: &[u8]) -> io::Result<()> {
+    #[cfg(windows)]
+    use std::os::windows::fs::OpenOptionsExt;
+    #[cfg(windows)]
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    let output = resolve_export_target(output)?;
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let mut options = fs::OpenOptions::new();
+    options.write(true);
+    #[cfg(windows)]
+    options.share_mode(FILE_SHARE_READ);
+
+    match options.open(&output) {
+        Ok(file) => {
+            // Keep the existing file's Windows security descriptor. Check the
+            // opened file before writing, including hard links to the source.
+            let mut destination = same_file::Handle::from_file(file)?;
+            if let Some(input) = input {
+                if same_file::Handle::from_file(input)? == destination {
+                    return Err(io::Error::other(
+                        "output would overwrite the input document",
+                    ));
+                }
+            }
+            let file = destination.as_file_mut();
+            file.write_all(html)?;
+            file.set_len(html.len() as u64)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+            temp.write_all(html)?;
+            // A file created concurrently may have its own access controls.
+            // Dropping the persist error also cleans up the temporary file.
+            temp.persist_noclobber(output)
+                .map(|_| ())
+                .map_err(|failure| failure.error)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn run_headless(args: Args) -> Result<(), Box<dyn std::error::Error>> {
-    let (content, base_url) = match args.input {
+    let (content, base_url, input_file) = match args.input {
         Some(ref path) if path.to_string_lossy() != "-" => {
-            let s = fs::read_to_string(path)?;
+            let mut file = fs::File::open(path)?;
+            let mut s = String::new();
+            file.read_to_string(&mut s)?;
             let url = get_base_url_for_file(path);
             let content = match navigator::prepare_document_source(path, &s) {
                 std::borrow::Cow::Borrowed(_) => s,
                 std::borrow::Cow::Owned(wrapped) => wrapped,
             };
-            (content, url)
+            (content, url, args.output.is_some().then_some(file))
         }
         _ => {
             let mut buf = String::new();
             io::stdin().read_to_string(&mut buf)?;
-            (buf, None)
+            (buf, None, None)
         }
     };
 
@@ -294,29 +342,7 @@ fn run_headless(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     match args.output {
-        Some(out_path) => {
-            let out_path = resolve_export_target(out_path)?;
-            if let Some(parent) = out_path.parent() {
-                if !parent.as_os_str().is_empty() {
-                    fs::create_dir_all(parent)?;
-                }
-            }
-            if let Some(input) = args.input.as_deref().filter(|p| *p != Path::new("-")) {
-                if out_path.try_exists()? && same_file::is_same_file(input, &out_path)? {
-                    return Err("output would overwrite the input document".into());
-                }
-            }
-            // Write next to the destination so a failed export preserves the old file.
-            let mut temp = tempfile::NamedTempFile::new_in(
-                out_path
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or(Path::new(".")),
-            )?;
-            temp.write_all(html.as_bytes())?;
-            // The persist error owns the temporary file. Drop it before main exits.
-            temp.persist(out_path).map_err(|failure| failure.error)?;
-        }
+        Some(out_path) => export_html(out_path, input_file, html.as_bytes())?,
         None => {
             io::stdout().write_all(html.as_bytes())?;
             let _ = io::stdout().flush();
