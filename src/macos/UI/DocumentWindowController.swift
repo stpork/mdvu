@@ -312,6 +312,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private var renderGeneration = 0
     private var navigationGeneration = 0
     private var needsDocumentRefresh = false
+    private var pendingFullLoad: (navigation: WKNavigation, generation: Int)?
+    private var failedLoadGeneration: Int?
     private var currentRenderFileURL: URL?
     private let auditScript = ProcessInfo.processInfo.environment["MDVU_UI_SCRIPT"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
     private var auditFinished = false
@@ -762,14 +764,20 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     func openDocument(_ url: URL, preserveScroll: Bool = false, restoring entry: NavigationEntry? = nil) {
         guard !isTornDown else { return }
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let fragment = entry?.fragment ?? components?.fragment
+        let urlFragment = components?.fragment
         components?.fragment = nil
         let documentURL = (components?.url ?? url).standardizedFileURL
         guard MarkdownDocument.isSupported(url: documentURL) else { return }
         let changedDocument = documentURL.path != currentURL?.path
+        var restoredEntry = entry
         if preserveScroll {
             guard !changedDocument else { return }
-            if contentReadyGeneration != renderGeneration {
+            if failedLoadGeneration == renderGeneration {
+                restoredEntry = NavigationEntry(
+                    url: documentURL, fragment: pendingFragment,
+                    scrollRatio: pendingScrollRatio, scrollY: pendingScrollY)
+                needsDocumentRefresh = false
+            } else if contentReadyGeneration != renderGeneration {
                 needsDocumentRefresh = true
                 return
             }
@@ -777,9 +785,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             navigationGeneration += 1
             needsDocumentRefresh = false
         }
+        let fragment = restoredEntry?.fragment ?? urlFragment
         pendingFragment = fragment
         pendingScrollRatio = nil
-        pendingScrollY = entry?.scrollY
+        pendingScrollY = restoredEntry?.scrollY
         currentURL = documentURL; window?.representedURL = documentURL; window?.title = documentURL.lastPathComponent
         if changedDocument {
             tocRoots = []; tocOutline.reloadData()
@@ -801,12 +810,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             }
         }
 
-        let scrollScript = preserveScroll ? Self.measureScrollJS : nil
+        let scrollScript = preserveScroll && restoredEntry == nil ? Self.measureScrollJS : nil
         renderGeneration += 1
         let generation = renderGeneration
         let render: (Any?) -> Void = { [weak self] position in
             guard let self, self.renderGeneration == generation else { return }
-            self.render(documentURL, position: position, restoring: entry)
+            self.render(documentURL, position: position, restoring: restoredEntry)
         }
         if let scrollScript { webView.evaluateJavaScript(scrollScript) { position, _ in render(position) } } else { render(nil) }
         watcher?.invalidate()
@@ -924,6 +933,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             return
         }
         loadedRuntimes.removeAll()
+        let generation = renderGeneration
+        let navigation: WKNavigation?
 
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("mdvu-renders-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -934,9 +945,27 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                 try? FileManager.default.removeItem(at: old)
             }
             currentRenderFileURL = tempFile
-            webView.loadFileURL(tempFile, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+            navigation = webView.loadFileURL(tempFile, allowingReadAccessTo: URL(fileURLWithPath: "/"))
         } catch {
-            webView.loadHTMLString(html, baseURL: baseURL)
+            navigation = webView.loadHTMLString(html, baseURL: baseURL)
+        }
+        if let navigation {
+            pendingFullLoad = (navigation, generation)
+        } else {
+            pendingFullLoad = nil
+            fullLoadFailed(generation: generation)
+        }
+    }
+
+    private func fullLoadFailed(generation: Int) {
+        guard !isTornDown, generation == renderGeneration else { return }
+        if options.snapshotPath != nil { fail("unable to display document for snapshot") }
+        failedLoadGeneration = generation
+        hasLoadedDocument = false
+        if needsDocumentRefresh, let currentURL {
+            openDocument(currentURL, preserveScroll: true)
+        } else {
+            window?.title = "Unable to display document"
         }
     }
 
@@ -1220,6 +1249,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private func documentContentReady(generation: Int) {
         guard !isTornDown, generation == renderGeneration, contentReadyGeneration != generation else { return }
         contentReadyGeneration = generation
+        pendingFullLoad = nil
+        failedLoadGeneration = nil
         hasLoadedDocument = true
         profiler.mark("webview.firstContent")
         if abs(webView.pageZoom - targetPageZoom) > 0.001 {
@@ -1324,6 +1355,29 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         finishedSnapshotRun = true
         NSApp.terminate(nil)
     }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let load = pendingFullLoad, load.navigation === navigation else { return }
+        documentContentReady(generation: load.generation)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        failPendingLoad(navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        failPendingLoad(navigation)
+    }
+
+    private func failPendingLoad(_ navigation: WKNavigation!) {
+        guard let load = pendingFullLoad, load.navigation === navigation else { return }
+        pendingFullLoad = nil
+        fullLoadFailed(generation: load.generation)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let load = pendingFullLoad { failPendingLoad(load.navigation) }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if navigationAction.targetFrame?.isMainFrame == false, url.absoluteString == "about:srcdoc" {

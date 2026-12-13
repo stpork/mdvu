@@ -313,11 +313,26 @@ const article=document.querySelector('article');
 if(!article)return;
 const visible=selector=>Array.from(article.querySelectorAll(selector)).filter(node=>
     node.getClientRects().length&&isElementInViewport(node,0));
-// Even an offscreen image can change the layout of the captured area.
-await Promise.all(Array.from(article.querySelectorAll('img'),img=>{
-    if(img.loading==='lazy')img.loading='eager';
-    return img.decode().catch(()=>{});
-}));
+// Local images can move diagrams into the viewport. Keep remote images
+// and unresolved responsive sources on the browser's normal loading schedule.
+const localImages=Array.from(article.querySelectorAll('img')).filter(img=>{
+    const responsive=img.srcset||img.closest('picture');
+    if(responsive&&(img.loading==='lazy'||!img.currentSrc))return false;
+    const source=img.currentSrc||img.src;
+    return /^(file:|data:|blob:)/i.test(source);
+});
+let imageDeadline;
+try{
+    await Promise.race([
+        Promise.all(localImages.map(img=>{
+            if(img.loading==='lazy')img.loading='eager';
+            return img.decode().catch(()=>{});
+        })),
+        new Promise(resolve=>{imageDeadline=setTimeout(resolve,1000)}),
+    ]);
+}finally{
+    clearTimeout(imageDeadline);
+}
 await frame();
 let pending;
 while((pending=visible('.diagram-pending')).length){

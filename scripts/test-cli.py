@@ -95,6 +95,17 @@ class NativeCLI(unittest.TestCase):
                 self.assertEqual(doc.read_bytes(), b"# Original")
                 self.assertTrue(out.samefile(doc))
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows atomic export")
+    def test_failed_export_cleans_up_its_temporary_file(self):
+        target = self.root / "output.html"
+        target.mkdir()
+        entries = set(self.root.iterdir())
+        result = subprocess.run([BINARY, "-", "-o", target], input=b"# File",
+                                capture_output=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(target.is_dir())
+        self.assertEqual(set(self.root.iterdir()), entries)
+
     def test_invalid_export_flags_do_not_open_a_window(self):
         for flags in [["--typo"], ["--title", "--version"], ["--output"]]:
             result = subprocess.run([BINARY, "-", "--stdout", *flags], input=b"# File", capture_output=True, timeout=10)

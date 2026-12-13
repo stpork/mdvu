@@ -503,3 +503,15 @@ fn display_math_classification_tracks_newlines_after_previous_pairs() {
     assert!(prepared.contains(">e_f</div>"));
     assert!(prepared.contains("g&#95;h"));
 }
+
+#[test]
+fn indented_code_does_not_extend_a_colon_admonition() {
+    for indent in ["    ", "\t"] {
+        let doc = body(&format!(
+            ":::note\n{indent}```\n{indent}x\n{indent}```\n:::\n\nAfter"
+        ));
+        let (callout, rest) = doc.body.split_once("</aside>").expect("closed callout");
+        assert!(callout.contains("x"), "{}", doc.body);
+        assert!(rest.contains("<p>After</p>"), "{}", doc.body);
+    }
+}

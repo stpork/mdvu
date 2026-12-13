@@ -286,7 +286,8 @@ fn run_headless(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     .unwrap_or(Path::new(".")),
             )?;
             temp.write_all(html.as_bytes())?;
-            temp.persist(out_path)?;
+            // The persist error owns the temporary file. Drop it before main exits.
+            temp.persist(out_path).map_err(|failure| failure.error)?;
         }
         None => {
             io::stdout().write_all(html.as_bytes())?;

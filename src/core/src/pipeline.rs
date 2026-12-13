@@ -397,13 +397,15 @@ impl MarkdownPipeline {
 
         for line in source.lines() {
             let trimmed = line.trim();
+            let candidate = line.trim_start_matches(' ');
+            let fence_line = (line.len() - candidate.len() <= 3 && !candidate.starts_with('\t'))
+                .then(|| candidate.trim_end());
 
             if let Some(ref fence) = active_fence {
-                if line.len() - line.trim_start_matches(' ').len() <= 3
-                    && !line.trim_start_matches(' ').starts_with('\t')
-                    && trimmed.starts_with(fence)
-                    && trimmed.bytes().all(|c| c == fence.as_bytes()[0])
-                {
+                if fence_line.is_some_and(|candidate| {
+                    candidate.starts_with(fence)
+                        && candidate.bytes().all(|c| c == fence.as_bytes()[0])
+                }) {
                     active_fence = None;
                 }
                 if in_colon_admonition {
@@ -428,9 +430,11 @@ impl MarkdownPipeline {
                 && (line.starts_with("    ") || line.trim_start_matches(' ').starts_with('\t'))
             {
                 output.push(line.to_string());
-            } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                let fence_char = trimmed.chars().next().unwrap();
-                let count = trimmed.chars().take_while(|&c| c == fence_char).count();
+            } else if let Some(opener) = fence_line
+                .filter(|candidate| candidate.starts_with("```") || candidate.starts_with("~~~"))
+            {
+                let fence_char = opener.chars().next().unwrap();
+                let count = opener.chars().take_while(|&c| c == fence_char).count();
                 active_fence = Some(fence_char.to_string().repeat(count));
                 if in_colon_admonition {
                     output.push(format!("> {line}"));

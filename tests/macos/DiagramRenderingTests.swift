@@ -88,7 +88,7 @@ import WebKit
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
         let figure = "<figure class='diagram diagram-pending' data-renderer='mermaid'><pre>A--&gt;B</pre></figure>"
-        let changingLayout = "<div id='layout' style='height:8000px'><img id='late' width='10' height='10' loading='lazy' style='position:absolute;top:7500px'></div>"
+        let changingLayout = "<div id='layout' style='height:8000px'><img id='late' src='data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E' width='10' height='10' loading='lazy' style='position:absolute;top:7500px'></div>"
         view.loadHTMLString(HTMLDocument.make(
             body: changingLayout + figure + "<div style='height:10000px'></div>" + figure,
             title: "Snapshot", theme: .light), baseURL: nil)
@@ -103,10 +103,22 @@ import WebKit
                 document.getElementById('layout').style.height = '10px';
                 resolve();
             }, 50));
+            const remote = document.createElement('img');
+            remote.loading = 'lazy';
+            remote.src = 'https://example.invalid/snapshot.png';
+            remote.style.cssText = 'position:absolute;top:20000px';
+            let decodedRemote = false;
+            remote.decode = () => { decodedRemote = true; return Promise.resolve(); };
+            const stalled = document.createElement('img');
+            stalled.src = image.src;
+            stalled.decode = () => new Promise(() => {});
+            document.querySelector('article').append(remote, stalled);
+
             await window.__mdvuPrepareSnapshot();
             const [visible, offscreen] = document.querySelectorAll('figure');
             return visible.querySelector('.diagram-content').shadowRoot.querySelector('svg').textContent === 'Ready'
-                && offscreen.classList.contains('diagram-pending');
+                && offscreen.classList.contains('diagram-pending')
+                && !decodedRemote && remote.loading === 'lazy';
             """, arguments: [:], in: nil, contentWorld: .page)
         #expect(result as? Bool == true)
     }
