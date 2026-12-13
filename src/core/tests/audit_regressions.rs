@@ -474,3 +474,32 @@ fn toc_only_matches_full_render_and_ffi() {
         );
     }
 }
+
+#[test]
+fn commented_frontmatter_still_selects_the_document_dialect() {
+    for newline in ["\n", "\r\n"] {
+        let source = [
+            "---",
+            "# settings",
+            "dialect: obsidian",
+            "---",
+            "[[Target]]",
+        ]
+        .join(newline);
+        let (doc, dialect) =
+            render_markdown_body(&source, MarkdownDialect::Generic, false, "light", false);
+        assert_eq!(dialect, MarkdownDialect::Obsidian);
+        assert!(doc.body.contains("href=\"Target.md\""));
+    }
+}
+
+#[test]
+fn display_math_classification_tracks_newlines_after_previous_pairs() {
+    let source = "Read $$a_b$$ and $$c_d$$.\n\n$$e_f$$\n\n Read $$g_h$$.";
+    let (prepared, _) =
+        MarkdownPipeline::new(MarkdownDialect::Generic, false).preprocess_cow(source);
+    assert!(prepared.contains("a&#95;b"));
+    assert!(prepared.contains("c&#95;d"));
+    assert!(prepared.contains(">e_f</div>"));
+    assert!(prepared.contains("g&#95;h"));
+}

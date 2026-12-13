@@ -865,18 +865,29 @@ pub fn build_gui_html(
 
   // Fast in-place document update (preserves shell, sidebars, and loaded JS runtimes)
   const historyPositions = [];
-  let activeHistoryIndex = null, updateSequence = 0;
+  let activeHistoryIndex = null, updateSequence = 0, pendingScroll = null;
   window.__mdvuUpdateDocument = (payload) => {{
     const sequence = ++updateSequence;
     const mainEl = document.getElementById('mdvu-main-content');
     const maxScroll = mainEl ? Math.max(1, mainEl.scrollHeight - mainEl.clientHeight) : 1;
     const prevRatio = mainEl ? mainEl.scrollTop / maxScroll : 0;
-    if (activeHistoryIndex != null) historyPositions[activeHistoryIndex] = mainEl?.scrollTop ?? 0;
-    activeHistoryIndex = payload.historyIndex;
-    if (activeHistoryIndex != null && !payload.historyNavigation && !payload.preserveScroll) {{
-      historyPositions.length = activeHistoryIndex;
+    if (activeHistoryIndex != null && !pendingScroll) {{
+      historyPositions[activeHistoryIndex] = mainEl?.scrollTop ?? 0;
     }}
-    const restoredY = payload.historyNavigation ? (historyPositions[activeHistoryIndex] ?? 0) : 0;
+    activeHistoryIndex = payload.historyIndex;
+    if (payload.historyTruncateFrom != null) {{
+      historyPositions.length = Math.min(historyPositions.length, payload.historyTruncateFrom);
+    }}
+    const savedY = payload.historyNavigation ? historyPositions[activeHistoryIndex] : undefined;
+    const position = payload.preserveScroll && activeHistoryIndex != null && pendingScroll?.index === activeHistoryIndex
+      ? pendingScroll
+      : {{
+          index: activeHistoryIndex,
+          y: savedY,
+          fragment: savedY === undefined ? payload.fragment : null,
+          ratio: payload.preserveScroll ? prevRatio : 0,
+        }};
+    pendingScroll = position;
 
     if (payload.baseUrl !== undefined) {{
       let baseEl = document.querySelector('head base');
@@ -929,11 +940,11 @@ pub fn build_gui_html(
 
     requestAnimationFrame(() => {{
       if (sequence !== updateSequence) return;
-      if (payload.fragment && window.__mdvuScrollToFragment) {{
-        window.__mdvuScrollToFragment(payload.fragment, false);
-      }} else if (mainEl) {{
-        const newMax = Math.max(1, mainEl.scrollHeight - mainEl.clientHeight);
-        mainEl.scrollTo({{top:payload.preserveScroll ? newMax * prevRatio : restoredY, behavior:'instant'}});
+      pendingScroll = null;
+      if (position.fragment && window.__mdvuScrollToFragment?.(position.fragment, false)) return;
+      if (mainEl) {{
+        const max = Math.max(1, mainEl.scrollHeight - mainEl.clientHeight);
+        mainEl.scrollTo({{top: position.y ?? max * position.ratio, behavior: 'instant'}});
       }}
     }});
   }};

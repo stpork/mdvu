@@ -88,8 +88,9 @@ import WebKit
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
         let figure = "<figure class='diagram diagram-pending' data-renderer='mermaid'><pre>A--&gt;B</pre></figure>"
+        let changingLayout = "<div id='layout' style='height:8000px'><img id='late' width='10' height='10' loading='lazy' style='position:absolute;top:7500px'></div>"
         view.loadHTMLString(HTMLDocument.make(
-            body: figure + "<div style='height:10000px'></div>" + figure,
+            body: changingLayout + figure + "<div style='height:10000px'></div>" + figure,
             title: "Snapshot", theme: .light), baseURL: nil)
         defer { view.stopLoading() }
         for _ in 0..<100 {
@@ -97,6 +98,11 @@ import WebKit
             try await Task.sleep(for: .milliseconds(25))
         }
         let result = try await view.callAsyncJavaScript("""
+            const image = document.getElementById('late');
+            image.decode = () => new Promise(resolve => setTimeout(() => {
+                document.getElementById('layout').style.height = '10px';
+                resolve();
+            }, 50));
             await window.__mdvuPrepareSnapshot();
             const [visible, offscreen] = document.querySelectorAll('figure');
             return visible.querySelector('.diagram-content').shadowRoot.querySelector('svg').textContent === 'Ready'

@@ -401,7 +401,9 @@ struct AppState {
     generation: u64,
     system_dark: bool,
     current_file: Option<PathBuf>,
+    history_open_pending: bool,
     history_navigation: bool,
+    history_truncate_from: Option<usize>,
     vault_root: Option<PathBuf>,
     vault_items: Vec<navigator::VaultItem>,
     navigator_loading: bool,
@@ -457,9 +459,34 @@ struct DocumentUpdate<'a> {
     fragment: Option<&'a str>,
     history_index: Option<usize>,
     history_navigation: bool,
+    history_truncate_from: Option<usize>,
 }
 
 impl AppState {
+    fn record_document(&mut self, path: PathBuf, fragment: Option<String>) {
+        let entry = (path.clone(), fragment);
+        if self.history.current() != Some(&entry) {
+            self.history.record(entry);
+            if let Some(index) = self.history.current_index() {
+                // A stale render can skip an intermediate branch. Invalidate
+                // all replaced positions when the next document is displayed.
+                self.history_truncate_from = Some(
+                    self.history_truncate_from
+                        .map_or(index, |from| from.min(index)),
+                );
+            }
+        }
+        self.current_file = Some(path);
+        self.history_open_pending = true;
+        self.history_navigation = false;
+    }
+
+    fn finish_history_update(&mut self) {
+        self.history_open_pending = false;
+        self.history_navigation = false;
+        self.history_truncate_from = None;
+    }
+
     fn document_update<'a>(
         &'a self,
         body: &'a str,
@@ -471,6 +498,7 @@ impl AppState {
             .current_file
             .as_ref()
             .and_then(|_| self.history.current_index());
+        let preserve_scroll = preserve_scroll && !self.history_open_pending;
         DocumentUpdate {
             generation: self.generation,
             body_html: body,
@@ -487,6 +515,7 @@ impl AppState {
             preserve_scroll,
             history_index,
             history_navigation: self.history_navigation,
+            history_truncate_from: self.history_truncate_from,
             fragment: if !preserve_scroll && history_index.is_some() {
                 self.history
                     .current()
@@ -518,6 +547,7 @@ fn show_folder_without_document(
     window: &tao::window::Window,
     st: &mut AppState,
 ) {
+    st.history_open_pending = false;
     st.history_navigation = false;
     st.current_title = "mdvu".into();
     window.set_title(&st.current_title);
@@ -528,6 +558,7 @@ fn show_folder_without_document(
         false,
     )
     .send(webview);
+    st.finish_history_update();
 }
 
 fn watch_target(watcher: &mut RecommendedWatcher, target: &Path) {
@@ -802,11 +833,11 @@ fn apply_document(
         base_url.as_deref().unwrap_or_default(),
         preserve_scroll,
     );
-    if preserve_scroll && !scanned {
+    if payload.preserve_scroll && !scanned {
         payload.vault_items = None;
     }
     payload.send(webview);
-    st.history_navigation = false;
+    st.finish_history_update();
     inject_needed_runtimes(&doc, webview, st, proxy);
 }
 
@@ -1027,7 +1058,9 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         generation: 0,
         system_dark: false,
         current_file: initial_file.clone(),
+        history_open_pending: initial_file.is_some(),
         history_navigation: false,
+        history_truncate_from: None,
         vault_root: initial_vault_root,
         vault_items: initial_vault_items,
         navigator_loading: false,
@@ -1528,9 +1561,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     }
 
                     let had_file = st.current_file.is_some();
-                    st.history.record((canonical.clone(), fragment));
-                    st.current_file = Some(canonical.clone());
-                    st.history_navigation = false;
+                    st.record_document(canonical.clone(), fragment);
 
                     if !had_file && !st.is_toc_visible {
                         st.is_toc_visible = true;
@@ -1545,6 +1576,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::GoBack => {
                     let mut st = state.lock().unwrap();
                     if let Some((prev, _)) = st.history.go_back().cloned() {
+                        st.history_open_pending = true;
                         st.history_navigation = true;
                         if let Some(ref mut w) = watcher {
                             if let Some(ref old_path) = st.current_file {
@@ -1562,6 +1594,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::GoForward => {
                     let mut st = state.lock().unwrap();
                     if let Some((next, _)) = st.history.go_forward().cloned() {
+                        st.history_open_pending = true;
                         st.history_navigation = true;
                         if let Some(ref mut w) = watcher {
                             if let Some(ref old_path) = st.current_file {
@@ -1933,7 +1966,9 @@ mod tests {
             generation: 1,
             system_dark: false,
             current_file: None,
+            history_open_pending: false,
             history_navigation: false,
+            history_truncate_from: None,
             vault_root: Some(PathBuf::from("vault")),
             vault_items: Vec::new(),
             navigator_loading: false,
@@ -1969,11 +2004,38 @@ mod tests {
             st.document_update("", "b.md", "", false).fragment,
             Some("goal")
         );
-        assert_eq!(st.document_update("", "b.md", "", true).fragment, None);
+        st.history_open_pending = true;
+        let reload = st.document_update("", "b.md", "", true);
+        assert_eq!(reload.fragment, Some("goal"));
+        assert!(!reload.preserve_scroll);
+        st.finish_history_update();
+        let reread = st.document_update("", "b.md", "", true);
+        assert_eq!(reread.fragment, None);
+        assert!(reread.preserve_scroll);
         st.current_file = None;
         let empty = st.document_update("", "", "", false);
         assert_eq!(empty.history_index, None);
         assert_eq!(empty.fragment, None);
+    }
+
+    #[test]
+    fn duplicate_navigation_preserves_forward_positions() {
+        let mut st = folder_state();
+        let a = PathBuf::from("a.md");
+        st.record_document(a.clone(), None);
+        st.finish_history_update();
+        st.record_document(PathBuf::from("b.md"), None);
+        st.finish_history_update();
+        st.history.go_back();
+        st.record_document(a, None);
+        let reopened = st.document_update("", "a.md", "", false);
+        assert!(reopened.can_fwd);
+        assert_eq!(reopened.history_truncate_from, None);
+        st.record_document(PathBuf::from("c.md"), None);
+        st.record_document(PathBuf::from("d.md"), None);
+        let branched = st.document_update("", "d.md", "", false);
+        assert!(!branched.can_fwd);
+        assert_eq!(branched.history_truncate_from, Some(1));
     }
 
     #[cfg(windows)]

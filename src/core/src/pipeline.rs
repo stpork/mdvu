@@ -115,7 +115,7 @@ impl MarkdownDocumentDirective {
     }
 
     fn extract_from_front_matter(source: &str) -> Option<MarkdownDialect> {
-        let (yaml, _) = front_matter(source)?;
+        let (yaml, _) = front_matter(source, true)?;
         for line in yaml.lines() {
             if let Some((k, v)) = line.split_once(':') {
                 let key = k.trim().to_ascii_lowercase();
@@ -136,7 +136,7 @@ impl MarkdownDocumentDirective {
 
 // Only consume a leading flat mapping. If the opening line is a thematic
 // break, an unsupported YAML construct must not hide a section of the document.
-fn front_matter(source: &str) -> Option<(&str, &str)> {
+fn front_matter(source: &str, allow_leading_comments: bool) -> Option<(&str, &str)> {
     let tail = source
         .strip_prefix("---\n")
         .or_else(|| source.strip_prefix("---\r\n"))?;
@@ -148,7 +148,7 @@ fn front_matter(source: &str) -> Option<(&str, &str)> {
             return (keys > 0).then(|| (&tail[..offset], &tail[offset + raw.len()..]));
         }
         // A heading before any fields is more likely a Markdown section.
-        if keys == 0 && line.starts_with('#') {
+        if !allow_leading_comments && keys == 0 && line.starts_with('#') {
             return None;
         }
         if !line.trim().is_empty() && !line.starts_with('#') {
@@ -332,7 +332,7 @@ impl MarkdownPipeline {
     }
 
     fn preprocess_frontmatter(source: &str) -> Cow<'_, str> {
-        let Some((yaml, rest)) = front_matter(source) else {
+        let Some((yaml, rest)) = front_matter(source, false) else {
             return Cow::Borrowed(source);
         };
         let mut table = String::from("**Document metadata**\n\n| Field | Value |\n|---|---|\n");
@@ -865,6 +865,8 @@ impl MarkdownPipeline {
         }
         let (mut inline_idx, mut display_idx, mut cursor, mut copied) = (0, 0, 0, 0);
         let mut line_end = 0;
+        let mut display_prefix_end = 0;
+        let mut display_line_is_blank = true;
         let mut output: Option<String> = None;
         while cursor < bytes.len() {
             if bytes[cursor] == b'\\' {
@@ -907,12 +909,20 @@ impl MarkdownPipeline {
                     }
                     // Block HTML is emitted verbatim by CommonMark. Inline
                     // HTML still passes through Markdown's emphasis parser.
-                    let block = display
-                        && chunk[..cursor]
-                            .rsplit_once('\n')
-                            .map_or(&chunk[..cursor], |(_, line)| line)
-                            .trim()
-                            .is_empty();
+                    let block = if display {
+                        // Each slice covers only text not examined for an earlier
+                        // display pair. A newline resets the whitespace state.
+                        let prefix = &chunk[display_prefix_end..cursor];
+                        if let Some((_, line)) = prefix.rsplit_once('\n') {
+                            display_line_is_blank = line.trim().is_empty();
+                        } else {
+                            display_line_is_blank &= prefix.trim().is_empty();
+                        }
+                        display_prefix_end = cursor;
+                        display_line_is_blank
+                    } else {
+                        false
+                    };
                     if block {
                         out.push_str(&escape_html(tex.trim()));
                     } else {

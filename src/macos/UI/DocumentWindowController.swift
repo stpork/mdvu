@@ -310,6 +310,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private var renderOperation: Operation?
     private var isTornDown = false
     private var renderGeneration = 0
+    private var navigationGeneration = 0
+    private var needsDocumentRefresh = false
     private var currentRenderFileURL: URL?
     private let auditScript = ProcessInfo.processInfo.environment["MDVU_UI_SCRIPT"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
     private var auditFinished = false
@@ -731,9 +733,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
 
     private func loadDirectory(_ directory: URL) {
         if !isFileNavigatorVisible { toggleFileNavigator(nil) }
-        let transition = renderGeneration
+        navigationGeneration += 1
+        let navigation = navigationGeneration
         vaultNavigatorView?.openDirectory(directory) { [weak self] first in
-            guard let self, !self.isTornDown, self.renderGeneration == transition else { return }
+            guard let self, !self.isTornDown, self.navigationGeneration == navigation else { return }
             if let first { self.openDocument(first) }
             else {
                 self.watcher?.invalidate()
@@ -742,6 +745,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                 self.renderGeneration += 1
                 DiagramRenderingService.shared.cancel(owner: self.diagramOwner)
                 self.currentURL = nil
+                self.needsDocumentRefresh = false
                 self.pendingFragment = nil
                 self.pendingScrollRatio = nil
                 self.pendingScrollY = nil
@@ -763,7 +767,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         let documentURL = (components?.url ?? url).standardizedFileURL
         guard MarkdownDocument.isSupported(url: documentURL) else { return }
         let changedDocument = documentURL.path != currentURL?.path
-        if preserveScroll && (changedDocument || contentReadyGeneration != renderGeneration) { return }
+        if preserveScroll {
+            guard !changedDocument else { return }
+            if contentReadyGeneration != renderGeneration {
+                needsDocumentRefresh = true
+                return
+            }
+        } else {
+            navigationGeneration += 1
+            needsDocumentRefresh = false
+        }
         pendingFragment = fragment
         pendingScrollRatio = nil
         pendingScrollY = entry?.scrollY
@@ -1202,13 +1215,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         contentReadyGeneration = generation
         hasLoadedDocument = true
         profiler.mark("webview.firstContent")
-        if let auditScript {
-            if !UIAudit.reportOnly {
-                window?.orderFrontRegardless()
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            webView.evaluateJavaScript(auditScript, completionHandler: nil)
-        }
         if abs(webView.pageZoom - targetPageZoom) > 0.001 {
             webView.pageZoom = targetPageZoom
         }
@@ -1226,6 +1232,18 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             webView.evaluateJavaScript(Self.restoreScrollJS(ratio: ratio, y: pendingScrollY))
         }
         pendingScrollY = nil
+        if needsDocumentRefresh, let currentURL {
+            needsDocumentRefresh = false
+            openDocument(currentURL, preserveScroll: true)
+            return
+        }
+        if let auditScript {
+            if !UIAudit.reportOnly {
+                window?.orderFrontRegardless()
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            webView.evaluateJavaScript(auditScript, completionHandler: nil)
+        }
         if let query = searchField?.stringValue, !query.isEmpty { performFind(query) }
         if options.snapshotPath != nil, auditScript == nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
@@ -1255,7 +1273,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private func finishInitialRender(generation: Int) {
         let takeSnapshot = options.snapshotPath != nil && auditScript == nil
         let imagePreparation = takeSnapshot
-            ? "await window.__mdvuPrepareSnapshot();"
+            ? """
+              if (window.__mdvuPrepareSnapshot) await window.__mdvuPrepareSnapshot();
+              else await window.__mdvuRenderDiagrams?.();
+              """
             : "await window.__mdvuRenderDiagrams?.();"
         webView.callAsyncJavaScript("window.__mdvuRenderMath?.(); \(imagePreparation) return true;", arguments: [:], in: nil, in: .page) { [weak self] result in
             guard let self, self.renderGeneration == generation else { return }
@@ -1418,9 +1439,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             DiagramCache.enqueueWrite(key: key, svg: svg)
             return
         }
-        if message.name == "tableOfContents", let body = message.body as? [String: Any] {
-            guard message.frameInfo.isMainFrame, body["generation"] as? Int == renderGeneration,
-                  let entries = body["entries"] as? [[String: Any]] else { return }
+        if message.name == "tableOfContents", message.frameInfo.isMainFrame {
+            let entries: [[String: Any]]
+            if let body = message.body as? [String: Any], body["generation"] as? Int == renderGeneration,
+               let headings = body["entries"] as? [[String: Any]] {
+                entries = headings
+            } else if !MdvuCoreBridge.shared.supportsFastTOC, let headings = message.body as? [[String: Any]] {
+                entries = headings
+            } else {
+                return
+            }
             let headings = entries.compactMap { item -> TOCHeading? in
                 guard let level = (item["level"] as? NSNumber)?.intValue, let title = item["title"] as? String, let id = item["id"] as? String else { return nil }
                 return TOCHeading(level: level, title: title, id: id)
@@ -1429,7 +1457,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             return
         }
         if message.name == "navigationHistory", let body = message.body as? [String: Any], let fragment = body["fragment"] as? String {
-            guard message.frameInfo.isMainFrame, body["generation"] as? Int == renderGeneration,
+            let matchesGeneration = body["generation"] as? Int == renderGeneration
+            let legacyMessage = !MdvuCoreBridge.shared.supportsFastTOC && contentReadyGeneration == renderGeneration
+            guard message.frameInfo.isMainFrame, matchesGeneration || legacyMessage,
                   !isNavigatingHistory, let url = currentURL else { return }
             let previousIndex = navigationHistory.currentIndex
             if let y = body["previousY"] as? Double, let height = body["previousHeight"] as? Double, height > 0 {
@@ -1496,6 +1526,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         defer { isNavigatingHistory = false }
 
         if contentReadyGeneration == renderGeneration, entry.url.standardizedFileURL == currentURL?.standardizedFileURL {
+            navigationGeneration += 1
             if let fragment = entry.fragment {
                 scrollToFragment(fragment, updateHistory: false)
             } else if let ratio = entry.scrollRatio {

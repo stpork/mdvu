@@ -95,7 +95,6 @@ public final class MdvuCoreBridge: @unchecked Sendable {
               let symGetBody = dlsym(handle, "mdvu_document_get_body"),
               let symGetTitle = dlsym(handle, "mdvu_document_get_title"),
               let symGetToc = dlsym(handle, "mdvu_document_get_toc_json"),
-              let symToc = dlsym(handle, "mdvu_toc_bytes"),
               let symRenderBody = dlsym(handle, "mdvu_render_body_bytes"),
               let symGetDialect = dlsym(handle, "mdvu_document_get_dialect"),
               let symFreeDoc = dlsym(handle, "mdvu_document_free") else {
@@ -111,7 +110,9 @@ public final class MdvuCoreBridge: @unchecked Sendable {
         self.fnGetToc = unsafeBitCast(symGetToc, to: GetStrFunc.self)
         self.fnFreeDoc = unsafeBitCast(symFreeDoc, to: FreeDocFunc.self)
 
-        self.fnToc = unsafeBitCast(symToc, to: TocFunc.self)
+        if let symToc = dlsym(handle, "mdvu_toc_bytes") {
+            self.fnToc = unsafeBitCast(symToc, to: TocFunc.self)
+        }
         self.fnRenderBody = unsafeBitCast(symRenderBody, to: RenderBodyFunc.self)
         self.fnGetDialect = unsafeBitCast(symGetDialect, to: GetStrFunc.self)
         if let sym = dlsym(handle, "mdvu_get_markdown_css") {
@@ -184,8 +185,14 @@ public final class MdvuCoreBridge: @unchecked Sendable {
         }
     }
 
+    var supportsFastTOC: Bool { fnToc != nil }
+
     func tocJSON(source: String, dialect: String, explicit: Bool) -> String? {
-        guard let fnToc, let fnGetToc, let fnFreeDoc else { return nil }
+        guard let fnToc else {
+            // Libraries with the previous ABI still expose the TOC on a rendered document.
+            return render(source: source, dialect: dialect, isDialectExplicit: explicit)?.tocJSON
+        }
+        guard let fnGetToc, let fnFreeDoc else { return nil }
         return source.withCString { input in
             dialect.withCString { name in
                 guard let doc = fnToc(input, source.utf8.count, name, explicit) else { return nil }

@@ -313,6 +313,12 @@ const article=document.querySelector('article');
 if(!article)return;
 const visible=selector=>Array.from(article.querySelectorAll(selector)).filter(node=>
     node.getClientRects().length&&isElementInViewport(node,0));
+// Even an offscreen image can change the layout of the captured area.
+await Promise.all(Array.from(article.querySelectorAll('img'),img=>{
+    if(img.loading==='lazy')img.loading='eager';
+    return img.decode().catch(()=>{});
+}));
+await frame();
 let pending;
 while((pending=visible('.diagram-pending')).length){
     // Rendering one diagram can move another into the captured area.
@@ -320,7 +326,6 @@ while((pending=visible('.diagram-pending')).length){
     await frame();
 }
 visible('.diagram-rendered').forEach(mountDiagram);
-await Promise.all(visible('img').map(img=>img.decode().catch(()=>{})));
 await frame();
 await frame();
 };
