@@ -251,7 +251,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private var hasShown = false
     private let frameAutosaveName: String
     private var auditFullScreenTransitioning = false
-    private var snapshotWritten = false
+    private var scheduledSnapshotGeneration: Int?
     private(set) var finishedSnapshotRun = false
     private(set) var isFullWidth: Bool
     private(set) var isSidebarVisible: Bool = false
@@ -845,7 +845,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                 } catch {
                     guard let self, self.renderGeneration == generation else { return }
                     self.isRestoringDocumentZoom = false
-                    self.showMessage("Unable to open document", detail: error.localizedDescription)
+                    self.showDocumentReadFailure(error)
                 }
             }
             return
@@ -884,7 +884,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.renderGeneration == generation else { return }
                     self.isRestoringDocumentZoom = false
-                    self.showMessage("Unable to open document", detail: error.localizedDescription)
+                    self.showDocumentReadFailure(error)
                 }
             }
         }
@@ -938,6 +938,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         } catch {
             webView.loadHTMLString(html, baseURL: baseURL)
         }
+    }
+
+    private func showDocumentReadFailure(_ error: Error) {
+        if options.snapshotPath != nil {
+            fail("unable to open document for snapshot: \(error.localizedDescription)")
+        }
+        showMessage("Unable to open document", detail: error.localizedDescription)
     }
 
     private func showMessage(_ title: String, detail: String) {
@@ -1289,12 +1296,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     }
 
     private func captureSnapshotIfRequested() {
-        guard !snapshotWritten, let path = options.snapshotPath, auditScript == nil || auditFinished else { return }
-        snapshotWritten = true
+        let generation = renderGeneration
+        guard scheduledSnapshotGeneration != generation, let path = options.snapshotPath,
+              auditScript == nil || auditFinished else { return }
+        scheduledSnapshotGeneration = generation
         window?.orderFrontRegardless()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in self?.writeSnapshot(to: path) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in
+            guard let self, !self.isTornDown, self.renderGeneration == generation else { return }
+            self.writeSnapshot(to: path)
+        }
     }
 
     private func writeSnapshot(to path: String) {
