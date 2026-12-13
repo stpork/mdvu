@@ -174,6 +174,33 @@ fn open_external_url(url: &str) {
     }
 }
 
+// Follow an output symlink like fs::write did, while publishing the new
+// contents atomically in the target directory.
+fn resolve_export_target(mut output: PathBuf) -> io::Result<PathBuf> {
+    for _ in 0..40 {
+        match fs::symlink_metadata(&output) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                match dunce::canonicalize(&output) {
+                    Ok(target) => return Ok(target),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        // A dangling link can still name a file to create.
+                        let parent = output
+                            .parent()
+                            .filter(|p| !p.as_os_str().is_empty())
+                            .unwrap_or(Path::new("."));
+                        output = dunce::canonicalize(parent)?.join(fs::read_link(&output)?);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(_) => return Ok(output),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(output),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other("too many symbolic links in output path"))
+}
+
 fn run_headless(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let (content, base_url) = match args.input {
         Some(ref path) if path.to_string_lossy() != "-" => {
@@ -268,6 +295,7 @@ fn run_headless(args: Args) -> Result<(), Box<dyn std::error::Error>> {
 
     match args.output {
         Some(out_path) => {
+            let out_path = resolve_export_target(out_path)?;
             if let Some(parent) = out_path.parent() {
                 if !parent.as_os_str().is_empty() {
                     fs::create_dir_all(parent)?;

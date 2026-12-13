@@ -96,6 +96,26 @@ class NativeCLI(unittest.TestCase):
                 self.assertTrue(out.samefile(doc))
 
     @unittest.skipUnless(sys.platform == "win32", "Windows atomic export")
+    def test_export_through_symlink_updates_the_target(self):
+        for existing in (True, False):
+            with self.subTest(existing=existing):
+                target = self.root / f"target-{existing}.html"
+                link = self.root / f"link-{existing}.html"
+                if existing:
+                    target.write_text("Old export", encoding="utf-8")
+                try:
+                    link.symlink_to(target.name)
+                except OSError as error:
+                    if getattr(error, "winerror", None) == 1314:
+                        self.skipTest("This Windows account cannot create symbolic links")
+                    raise
+                result = subprocess.run([BINARY, "-", "-o", link], input=b"# File",
+                                        capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(link.is_symlink())
+                self.assertIn("<h1>File</h1>", target.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows atomic export")
     def test_failed_export_cleans_up_its_temporary_file(self):
         target = self.root / "output.html"
         target.mkdir()

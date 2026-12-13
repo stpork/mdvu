@@ -1284,10 +1284,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
         if let query = searchField?.stringValue, !query.isEmpty { performFind(query) }
         if options.snapshotPath != nil, auditScript == nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
-                guard let self, self.renderGeneration == generation, !self.finishedSnapshotRun else { return }
-                if UIAudit.screenIsLocked { fail("cannot capture a snapshot while the screen is locked") }
-                fail("timed out waiting for the page to be ready for a snapshot")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self, self.renderGeneration == generation,
+                      self.scheduledSnapshotGeneration != generation else { return }
+                self.profiler.mark("snapshot.preparationDeadline")
+                self.captureSnapshotIfRequested()
             }
         }
         webView.evaluateJavaScript("!!document.querySelector('.math-inline,.math-display')") { [weak self] value, _ in
@@ -1318,7 +1319,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             : "await window.__mdvuRenderDiagrams?.();"
         webView.callAsyncJavaScript("window.__mdvuRenderMath?.(); \(imagePreparation) return true;", arguments: [:], in: nil, in: .page) { [weak self] result in
             guard let self, self.renderGeneration == generation else { return }
-            if takeSnapshot, case .failure(let error) = result {
+            if takeSnapshot, self.scheduledSnapshotGeneration != generation,
+               case .failure(let error) = result {
                 fail("could not prepare the snapshot: \(error.localizedDescription)")
             }
             self.profiler.mark("render.complete")
