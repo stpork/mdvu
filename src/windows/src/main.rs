@@ -223,8 +223,9 @@ fn export_html(output: PathBuf, input: Option<fs::File>, html: &[u8]) -> io::Res
             let file = destination.as_file_mut();
             // Prevent overlapping writes while allowing compatible open handles.
             file.try_lock()?;
-            file.write_all(html)?;
-            file.set_len(html.len() as u64)
+            // Truncate before writing so an interrupted export leaves no stale suffix.
+            file.set_len(0)?;
+            file.write_all(html)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let mut temp = tempfile::NamedTempFile::new_in(parent)?;
