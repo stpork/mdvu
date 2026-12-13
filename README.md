@@ -99,7 +99,7 @@ Start with **DMG on macOS** or **MSI on Windows**. Portable ZIP variants are und
 
 ### 3. Windows Installation & Usage
 
-The packaged MSVC build links the C runtime and WebView2 loader statically. For older packages such as 0.7.0 that report missing VCRUNTIME140 DLLs, install the [Microsoft Visual C++ x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). The viewer uses the installed WebView2 Runtime.
+The packaged MSVC build includes the C runtime and WebView2 loader. The viewer uses the installed Microsoft Edge WebView2 Runtime.
 
 #### Option A: MSI Installer (Recommended)
 1. Install Microsoft Edge WebView2 Runtime if it is absent (it is shared with the OS, not bundled in MDVu). Download **`mdvu-X.Y.Z-windows-x86_64.msi`** from [Releases](https://github.com/stpork/mdvu/releases).
@@ -117,7 +117,7 @@ The packaged MSVC build links the C runtime and WebView2 loader statically. For 
    msiexec /i mdvu-X.Y.Z-windows-x86_64.msi ALLUSERS=1 /qn
    ```
    * Automatically configures `mdvu` in `PATH` (user `PATH` for per-user, system `PATH` for all users).
-   * Creates a Start Menu shortcut (`MDVu`) and registers `.md`, `.markdown`, `.mdown`, `.mkd` in Explorer's **Open with** menu. The 0.6.0 installer also adds all ten [diagram source extensions](#offline-diagrams) to **Open with**.
+   * Creates a Start Menu shortcut (`MDVu`) and registers `.md`, `.markdown`, `.mdown`, `.mkd` in Explorer's **Open with** menu. The installer also adds all ten [diagram source extensions](#offline-diagrams) to **Open with**.
 
 #### Option B: Package manager manifests
 
@@ -337,7 +337,7 @@ Open these files from Finder or Explorer, the app's Open dialog, the file naviga
 | PlantUML | `.puml`, `.plantuml`, `.pu`, `.iuml`, `.wsd` | `plantuml`, `puml` |
 | Graphviz DOT | `.dot`, `.gv` | `dot`, `graphviz`, or `@startdot` inside a PlantUML fence |
 
-See all 80 [verified diagram examples](https://stpork.github.io/mdvu/diagrams/) in the 0.6.0 preview. PlantUML include fragments need a complete diagram to render.
+Browse the [verified diagram gallery](https://stpork.github.io/mdvu/diagrams/) for the source and rendered SVG of each example. PlantUML include fragments need a complete diagram to render.
 
 * **Mermaid 12.4.1**:
   * **Core Grammars**: `flowchart`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gitGraph`, `gantt`, `pie`, `mindmap`, `quadrantChart`, `requirementDiagram`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`.
