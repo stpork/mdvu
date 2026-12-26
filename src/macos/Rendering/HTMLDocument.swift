@@ -14,12 +14,10 @@ enum HTMLDocument {
         return """
         <!doctype html><html class="\(fullWidth ? "full-width" : "")" data-theme="\(theme.rawValue)"><head><meta charset="utf-8">
         \(generationTag)
-        <meta name="mdvu-script-nonce" content="\(nonce)">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-\(nonce)' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'unsafe-inline' data: file:; img-src file: data: blob: https: http:; font-src file: data:; worker-src blob:; connect-src 'none'; frame-src about:; object-src 'none'; form-action 'none'">
+        \(documentPolicy.replacingOccurrences(of: "__NONCE__", with: nonce))
         \(baseTag)
         <meta name="viewport" content="width=device-width,initial-scale=1"><title>\(HTML.escape(title))</title>
         <style>\(ResourceLoader.markdownCSS)</style>
-        <style>@media(max-width:900px){article{padding-left:30px;padding-right:30px}}@media(max-width:700px){article{padding-left:22px;padding-right:22px}}</style>
         <script nonce="\(nonce)">\(ResourceLoader.appJavaScript)</script></head><body><article>\(body)</article>
         \(engines)</body></html>
         """

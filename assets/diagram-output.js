@@ -16,7 +16,7 @@
   function validateDiagramSVG(renderer, svg) {
     if (!/Diagram not supported by this release|PlantUML version|Syntax error in text/i.test(svg)) return svg;
     const reason = diagramOutputError(renderer,svg.replace(/<[^>]*>/g,' '));
-    if (reason) throw new Error('PlantUML rendering failed: '+reason);
+    if (reason) throw new Error((renderer === 'mermaid' ? 'Mermaid' : 'PlantUML')+' rendering failed: '+reason);
     return svg;
   }
   globalThis.__mdvuValidateDiagramSVG = validateDiagramSVG;

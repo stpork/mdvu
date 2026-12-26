@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import signal
 import subprocess
 import sys
@@ -18,6 +19,64 @@ class NativeCLI(unittest.TestCase):
         self.root = pathlib.Path(self.temp.name)
     def tearDown(self):
         self.temp.cleanup()
+    def test_audit_regressions(self):
+        replay = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[1] / 'docs/audits/2026-12-26/reproduce.py'))
+        expected = {
+            'B01': ['first paragraph', '[!NOTE] header'], 'B01-marker': ['<strong>MDVU-CALLOUT-TIP</strong>'],
+            'B02': ['<h1>Next</h1>', '<strong>bold</strong>'], 'B02-math': ['<h1>Next</h1>', '<strong>bold</strong>'],
+            'B03': ['href="https://example.org/~me~/index"'], 'B03-auto': ['href="https://example.com/~alice~/index.html"'],
+            'B04': ['<pre>\n!!! note\n    keep\n</pre>'], 'B05': ['Other.md#My%20Header', '#my-header'],
+            'B06': ['Use <code>abc</code> here</div>', '<p>body</p>'], 'B07': ['[!TIP] Second'],
+            'B08': ['class="math-inline">a&lt;b&gt;c</span>'], 'B09': ['href="Other.markdown"', 'href="Other.mdown"'],
+            'B10': ['href="file.pdf#page=2"', 'href="audio.mp3"', 'src="image.png"'],
+            'B11': ['[[Page]] {++literal++} ^keep^ ~keep~'], 'B12': ['Document metadata', 'href="Page.md"'],
+            'B15': ['id="percent%20id"', 'href="#percent%2520id"'], 'B16': ['100%2520Done.md','Why%3F.md'],
+            'B17': ['</span>[TOC]<span>'], 'B18': ['mailto:email@example.com'],
+            'B28': ['$5 to $10', 'class="math-inline">x=2</span>'],
+            'U01': ['<td>dev</td>', 'href="Page.md"'], 'U02': ['<ins class="critic-add">see <a href='],
+        }
+        for key, fragments in expected.items():
+            options = [] if key in {'B12','U01'} else ['--dialect','obsidian']
+            with self.subTest(case=key):
+                article = replay['capture'](BINARY,self.root,replay['CASES'][key].encode(),['-','--stdout',*options])
+                for fragment in fragments:
+                    self.assertIn(fragment,article)
+        for key, ids in [('B13',['istanbul','ος','a']),('B14',['html-text','html-text-1'])]:
+            toc = replay['capture'](BINARY,self.root,replay['CASES'][key].encode(),['-','--toc','--dialect','obsidian'])
+            self.assertEqual([item['id'] for item in toc],ids)
+
+    def test_rejects_ambiguous_modes_and_invalid_utf8(self):
+        for args in (["--toc", "a.md", "b.md"], ["--benchmark", "--toc", "a.md"],
+                     ["--stdout", "--toc", "-"], ["--stdout", "-"]):
+            with self.subTest(args=args):
+                for name in ("a.md", "b.md"):
+                    (self.root/name).write_text("# Test", encoding="utf-8")
+                result = subprocess.run([BINARY, *args], input=b"bad\xff", cwd=self.root,
+                                        capture_output=True, timeout=15)
+                self.assertNotEqual(result.returncode, 0)
+    def test_standalone_reports_missing_or_corrupt_engine(self):
+        app = pathlib.Path(BINARY).parent.parent.parent
+        if sys.platform != 'darwin' or not (app/'Contents/Resources/mermaid.br').is_file():
+            self.skipTest("Only Universal macOS packages use external renderer assets")
+        import shutil
+        copy = self.root/'Copy.app'
+        shutil.copytree(app, copy)
+        binary = copy/'Contents/MacOS/mdvu'
+        engine = copy/'Contents/Resources/mermaid.br'
+        destination = self.root/'out.html'
+        for data in (None, b'broken'):
+            if data is None:
+                engine.unlink()
+            else:
+                engine.write_bytes(data)
+            result = subprocess.run([binary, '-', '--standalone', '-o', destination],
+                                    input=b'```mermaid\ngraph TD; A-->B\n```\n',
+                                    env={**os.environ,'MDVU_CACHE_DIR':str(self.root/'empty')},
+                                    capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b'could not export HTML', result.stderr)
+            self.assertFalse(destination.exists())
+
     def test_version_matches_release_metadata(self):
         version = (pathlib.Path(__file__).resolve().parents[1] / 'version.txt').read_text().strip()
         result = subprocess.run([BINARY, '--version'], cwd=self.root, capture_output=True, text=True, timeout=30)
@@ -29,6 +88,14 @@ class NativeCLI(unittest.TestCase):
         result = subprocess.run([BINARY, str(path), *flags], cwd=self.root, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
         return result.stdout.decode("utf-8")
+    def test_escape_heavy_code_keeps_unicode_and_following_paragraph(self):
+        from html import escape
+        code = ("&<abcd>\n" * 131072) + "🦊 Привет </code> &lt;\n"
+        output = self.run_cli(f"~~~text\n{code}~~~\n\nAfter *code*.", "--stdout")
+        # Avoid dumping a multi-megabyte string on a failing CI run.
+        self.assertTrue(('>' + escape(code, quote=False) + '</code></pre>') in output)
+        self.assertIn('<p>After <em>code</em>.</p>', output)
+
     def test_auto_dialect_and_explicit_override(self):
         source = "---\r\ndialect: obsidian\r\n---\r\n[[Architecture Overview]]"
         html = self.run_cli(source, "--stdout")
@@ -176,11 +243,17 @@ class NativeCLI(unittest.TestCase):
     def test_snapshot_failure_is_visible(self):
         doc = self.root / "source.md"
         doc.write_bytes(b"# Original")
-        for out in [doc, self.root / "absent" / "file.png"]:
-            result = subprocess.run([BINARY, doc, "--snapshot", out], capture_output=True, timeout=30)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertTrue(result.stderr)
-            self.assertEqual(doc.read_bytes(), b"# Original")
+        for out, reason in [
+            (doc, b"overwrite the input"),
+            (self.root / "absent" / "file.png", b"snapshot directory"),
+            (doc / "file.png", b"snapshot directory"),
+            (self.root, b"destination is a directory"),
+        ]:
+            with self.subTest(out=out):
+                result = subprocess.run([BINARY, doc, "--snapshot", out], capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(doc.read_bytes(), b"# Original")
 
     def test_standalone_skips_cached_engines_and_literal_math(self):
         cache = self.root / "cache"

@@ -7,6 +7,15 @@ on:
   pull_request:
     branches: [ main, develop ]
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS image for build and native tests
+        type: choice
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-26
+          - xcode-27
 
 permissions:
   contents: read
@@ -21,24 +30,23 @@ jobs:
   # =========================================================================
   macos:
     name: macOS (Tests & Release Build)
-    runs-on: macos-15
-    timeout-minutes: 25
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
+    # Allow for cold compiler caches on Intel. Each WebKit fixture is still capped at 180s.
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
-      - name: Select Xcode
+      - name: Select the stable Xcode for the runner image
+        env:
+          XCODE_VERSION: ${{ inputs.macos_runner == 'xcode-27' && '27.2' || '26.6' }}
         run: |
-          XCODE_PATH=$(find /Applications -maxdepth 1 -name 'Xcode_16*.app' | sort -V | tail -n 1)
-          if [ -n "$XCODE_PATH" ]; then
-            echo "Selecting $XCODE_PATH"
-            sudo xcode-select -s "$XCODE_PATH"
-          fi
-          echo "Active Developer Directory: $(xcode-select -p)"
+          sudo xcode-select --switch "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          xcodebuild -version
           swift --version
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.101.0
 
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2.9.3
@@ -49,7 +57,7 @@ jobs:
       - name: Run shared Rust coverage
         run: |
           rustup component add llvm-tools-preview
-          cargo install cargo-llvm-cov --locked
+          cargo install cargo-llvm-cov --locked --version 0.9.4
           mkdir -p target/coverage
           cargo llvm-cov -p mdvu-core --lcov --output-path target/coverage/rust.lcov
 
@@ -83,21 +91,6 @@ jobs:
           echo "Binary size: $SIZE bytes"
           test $SIZE -lt 2097152
 
-      - name: Verify all native WebKit fixtures
-        id: native-fixtures
-        run: |
-          python3 scripts/test-macos-system.py --timer-only --fail-fast --output test-results/native-fixtures-macos
-          python3 scripts/test-macos-system.py --timer-only --fixture test-heavy.md --fixture test-diagrams.md --audit-script tests/ui/check-visible-diagrams.js --output test-results/native-fixtures-macos/visible-before-zoom
-          python3 scripts/test-macos-system.py --timer-only --fixture test-diagrams.md --fixture runtime/plantuml-stdlib.md --audit-script tests/ui/check-content.js --output test-results/native-fixtures-macos/catalogue
-
-      - name: Upload native fixture diagnostics
-        if: always() && steps.native-fixtures.outcome != 'skipped'
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: native-fixtures-macos
-          path: test-results/native-fixtures-macos/
-          retention-days: 7
-
       - name: Test Headless CLI Functionality
         run: |
           set -o pipefail
@@ -113,6 +106,32 @@ jobs:
 
       - name: Run cross-platform CLI contract
         run: python3 scripts/test-cli.py dist/mdvu.app/Contents/MacOS/mdvu
+
+      - name: Verify all native WebKit fixtures
+        id: native-fixtures
+        run: |
+          mkdir -p test-results/native-fixtures-macos
+          {
+            git rev-parse HEAD
+            rustc -Vv
+            cargo llvm-cov --version
+            swift --version
+            xcodebuild -version
+            xcrun --show-sdk-version
+            cargo tree --locked -p mdvu-core
+          } > test-results/native-fixtures-macos/toolchain.txt
+          cp scripts/runtime-assets/manifest.json test-results/native-fixtures-macos/
+          python3 scripts/test-macos-system.py --timer-only --fail-fast --output test-results/native-fixtures-macos
+          python3 scripts/test-macos-system.py --timer-only --fixture test-heavy.md --fixture test-diagrams.md --audit-script tests/ui/check-visible-diagrams.js --output test-results/native-fixtures-macos/visible-before-zoom
+          python3 scripts/test-macos-system.py --timer-only --fixture test-diagrams.md --fixture runtime/plantuml-stdlib.md --fixture runtime/dependency-upgrades.md --audit-script tests/ui/check-content.js --output test-results/native-fixtures-macos/catalogue
+
+      - name: Upload native fixture diagnostics
+        if: always() && steps.native-fixtures.outcome != 'skipped'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: native-fixtures-macos
+          path: test-results/native-fixtures-macos/
+          retention-days: 7
 
       - name: Run Performance Benchmark
         run: make benchmark
@@ -155,7 +174,7 @@ jobs:
           }
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.101.0
         with:
           targets: x86_64-pc-windows-msvc
           components: llvm-tools-preview, clippy
@@ -172,7 +191,7 @@ jobs:
       - name: Measure Windows Rust coverage
         shell: pwsh
         run: |
-          cargo install cargo-llvm-cov --locked
+          cargo install cargo-llvm-cov --locked --version 0.9.4
           ./scripts/coverage-windows.ps1 -TimerOnly
 
       - name: Package Windows Release Archive
@@ -198,6 +217,13 @@ jobs:
           $msi = Get-ChildItem "dist" -Filter "mdvu-*-windows-x86_64.msi" | Select-Object -First 1
           if (-not $msi) {
             throw "Release MSI installer not found in dist/"
+          }
+          foreach ($package in @($zip, $msi)) {
+            $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $bytes = [IO.File]::ReadAllBytes("$($package.FullName).sha256")
+            if ([Text.Encoding]::ASCII.GetString($bytes) -cne "$digest  $($package.Name)`n") {
+              throw "Invalid digest, filename or line ending in $($package.Name).sha256"
+            }
           }
           foreach ($manifest in @("dist/mdvu.json", "dist/stpork.mdvu.yaml", "dist/chocolatey/mdvu.nuspec")) {
             if (-not (Test-Path $manifest)) {
@@ -272,8 +298,19 @@ jobs:
         id: native-fixtures
         shell: pwsh
         run: |
+          $dir = 'test-results/native-fixtures-windows'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          @(
+            git rev-parse HEAD
+            rustc -Vv
+            cargo llvm-cov --version
+            "WiX $((Get-Content target/wix-version.txt -Raw).Trim())"
+            Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Directory -ErrorAction SilentlyContinue | ForEach-Object { "WebView2 $($_.Name)" }
+            cargo tree --locked -p mdvu-windows
+          ) | Set-Content "$dir/toolchain.txt"
+          Copy-Item scripts/runtime-assets/manifest.json $dir
           ./scripts/test-windows-system.ps1 -Exe dist/windows/mdvu.exe -TimerOnly -SampleSeconds 1 -BenchmarkRuns 3 -Output test-results/native-fixtures-windows
-          foreach ($fixture in @('test-diagrams.md','plantuml-stdlib.md')) {
+          foreach ($fixture in @('test-diagrams.md','plantuml-stdlib.md','dependency-upgrades.md')) {
             ./scripts/test-windows-system.ps1 -Exe dist/windows/mdvu.exe -FixtureFilter $fixture -AuditScript tests/ui/check-content.js -TimerOnly -SampleSeconds 1 -BenchmarkRuns 1 -Output "test-results/native-fixtures-windows/catalogue/$fixture"
           }
           foreach ($fixture in @('test-heavy.md','test-diagrams.md')) {
@@ -307,16 +344,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2.9.3
+      - name: Rebuild and compare locked offline engines
+        run: |
+          rustc -Vv
+          npx --yes --package=node@26.15.1 --package=npm@12.2.3 -c 'test "$(node --version)" = v26.15.1 && npm --version && python3 scripts/update-renderer-assets.py'
+          git diff --exit-code -- assets/*.br scripts/runtime-assets/manifest.json
       - name: Check Rust formatting and lints
         run: |
           cargo fmt --all -- --check
           cargo clippy -p mdvu-core --all-targets -- -D warnings
       - run: cargo test -p mdvu-core
-      - name: Verify release packages and embedded renderer integrity
+      - name: Test the current Rust stable independently of the packaging toolchain
+        run: |
+          rustup update stable --no-self-update
+          if [ "$(rustc +stable --version)" != "$(rustc --version)" ]; then
+            cargo +stable test --locked -p mdvu-core
+          fi
+      - name: Verify release packages, UI scripts and embedded renderer integrity
         run: python3 -m unittest discover -s tests -p 'test_*.py'
 
   release:

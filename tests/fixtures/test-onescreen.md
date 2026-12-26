@@ -5,7 +5,7 @@ Run: mdvu --dialect obsidian --full-width --theme light tests/fixtures/test-ones
 Target: one landscape reading area about 1900 x 850 CSS pixels.
 Columns follow the article's width, independently of native or WebView sidebars.
 The self-contained CSS data URL sets layout only. All math and diagrams are source.
-A stylesheet link is used because cmark-gfm's tagfilter escapes raw style elements.
+The linked stylesheet keeps the layout independent of raw HTML style handling.
 The embedded image is the MDVu application icon from the supplied application build.
 Runtime properties such as disk-cache persistence are not proven by a screenshot.
 -->
@@ -171,7 +171,7 @@ H~2~O · x^2^ · ^^underlined^^ · <kbd>⌘</kbd> <kbd>K</kbd>
 ```mermaid
 %%{init: {"flowchart":{"nodeSpacing":12,"rankSpacing":24,"padding":8,"subGraphTitleMargin":{"top":3,"bottom":16}},"themeVariables":{"fontSize":"20px"}}}%%
 flowchart LR
-    A([Markdown]) --> B[cmark-gfm]
+    A([Markdown]) --> B[pulldown-cmark]
     B --> C{Content}
     subgraph Bundled[Local rendering]
       T[Text + tables]

@@ -111,12 +111,40 @@ pub fn get_mermaid_source() -> Result<&'static str, &'static str> {
         .ok_or("Failed to decompress Mermaid bundle")
 }
 
+// Stream the quoted source into the page. A second cached copy is only
+// needed by older ABI clients which request the full loader explicitly.
+pub(crate) fn append_mermaid_loader(out: &mut String, source: &str) {
+    use std::fmt::Write;
+    out.push_str("(()=>{const load=()=>window.__mdvuLoadMermaid(\"");
+    let mut last = 0;
+    for (i, b) in source.bytes().enumerate() {
+        if b > 31 && !matches!(b, b'<' | b'"' | b'\\') {
+            continue;
+        }
+        out.push_str(&source[last..i]);
+        match b {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            _ => {
+                let _ = write!(out, "\\u{b:04x}");
+            }
+        }
+        last = i + 1;
+    }
+    out.push_str(&source[last..]);
+    out.push_str("\");if(window.__mdvuLoadMermaid)load();else document.addEventListener('DOMContentLoaded',load,{once:true})})();");
+}
+
 pub fn get_mermaid_c_str() -> Option<&'static CStr> {
     MERMAID_JS
         .get_or_init(|| {
-            let source = get_mermaid_source_c_str()?;
-            let literal = serde_json::to_string(source.to_str().ok()?).ok()?.replace('<', "\\u003c");
-            CString::new(format!("(()=>{{const load=()=>window.__mdvuLoadMermaid({literal});if(window.__mdvuLoadMermaid)load();else document.addEventListener('DOMContentLoaded',load,{{once:true}})}})();")).ok()
+            let source = get_mermaid_source().ok()?;
+            let mut out = String::with_capacity(source.len() + source.len() / 8);
+            append_mermaid_loader(&mut out, source);
+            CString::new(out).ok()
         })
         .as_deref()
 }

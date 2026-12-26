@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 function historyHarness() {
-  const shell = fs.readFileSync('src/windows/src/gui_shell.rs', 'utf8');
+  const shell = fs.readFileSync('src/windows/src/shell.js', 'utf8');
   const start = shell.indexOf('  const historyPositions = [];');
   const end = shell.indexOf('  // Intercept article link clicks', start);
   assert.ok(start >= 0 && end > start);
@@ -23,13 +23,13 @@ function historyHarness() {
       return true;
     },
   };
-  vm.runInNewContext(shell.slice(start, end).replaceAll('{{', '{').replaceAll('}}', '}'), {
+  vm.runInNewContext(shell.slice(start, end), {
     window,
     document: {
       getElementById: id => id === 'mdvu-main-content' ? reader : null,
       querySelector: () => null,
     },
-    renderVault() {},
+    renderVault() {}, selectVaultFile() {},
     requestAnimationFrame: callback => frames.push(callback),
   });
   const flush = () => {

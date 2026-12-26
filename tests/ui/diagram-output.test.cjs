@@ -14,3 +14,7 @@ for (const [file, reason] of [['plantuml-unsupported','unsupported-diagram'],['p
 test('ordinary diagram labels are not diagnostic panels', () => {
   for (const text of ['Error handling','Cannot include optional module','Syntax Error?','Diagram not supported by this release of PlantUML']) assert.equal(classify('plantuml',text),null);
 });
+
+test('Mermaid diagnostics name the active renderer', () => {
+  assert.throws(() => classify.validate('mermaid', '<svg><text>Syntax error in text mermaid version 13</text></svg>'), /Mermaid rendering failed: syntax-error/);
+});

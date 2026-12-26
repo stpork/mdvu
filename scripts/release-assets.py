@@ -50,9 +50,21 @@ def prepare_latest_aliases(directory, version):
         path = directory / name
         shutil.copyfile(directory / asset["name"], path)
         checksum = directory / (name + ".sha256")
-        checksum.write_text(asset["sha256"] + "  " + name + "\n")
+        checksum.write_bytes(f"{asset['sha256']}  {name}\n".encode("ascii"))
         files.extend((path, checksum))
     return files
+
+
+def verify_upload(files, remote):
+    uploaded = {item["name"]: item for item in remote}
+    if len(remote) != len(files) or set(uploaded) != {p.name for p in files}:
+        raise ValueError("Incomplete upload or unexpected assets; release remains a draft")
+    for path in files:
+        item = uploaded[path.name]
+        with path.open('rb') as source:
+            digest = 'sha256:' + hashlib.file_digest(source, 'sha256').hexdigest()
+        if item.get('state') != 'uploaded' or item.get("size") != path.stat().st_size or item.get("digest") != digest:
+            raise ValueError(f"Incomplete upload or digest mismatch: {path.name}; release remains a draft")
 
 
 def publish(directory, version, commit, repository, changelog):
@@ -86,11 +98,7 @@ def publish(directory, version, commit, repository, changelog):
                            if (directory / name).is_file()]
     subprocess.run(gh + ["upload", tag, "--clobber", *map(str, files)] + repo_args, check=True)
     remote = json.loads(subprocess.check_output(gh + ["view", tag, "--json", "assets"] + repo_args, text=True))
-    uploaded = {a["name"]: a for a in remote["assets"]}
-    for path in files:
-        item = uploaded.get(path.name)
-        if not item or item["size"] != path.stat().st_size:
-            raise ValueError(f"Incomplete upload: {path.name}; release remains a draft")
+    verify_upload(files, remote["assets"])
     subprocess.run(gh + ["edit", tag, "--draft=false", "--latest"] + repo_args, check=True)
 
 

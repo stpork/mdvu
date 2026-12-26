@@ -115,7 +115,7 @@ impl MarkdownDocumentDirective {
     }
 
     fn extract_from_front_matter(source: &str) -> Option<MarkdownDialect> {
-        let (yaml, _) = front_matter(source, true)?;
+        let (yaml, _) = front_matter(source)?;
         for line in yaml.lines() {
             if let Some((k, v)) = line.split_once(':') {
                 let key = k.trim().to_ascii_lowercase();
@@ -136,7 +136,7 @@ impl MarkdownDocumentDirective {
 
 // Only consume a leading flat mapping. If the opening line is a thematic
 // break, an unsupported YAML construct must not hide a section of the document.
-fn front_matter(source: &str, allow_leading_comments: bool) -> Option<(&str, &str)> {
+fn front_matter(source: &str) -> Option<(&str, &str)> {
     let tail = source
         .strip_prefix("---\n")
         .or_else(|| source.strip_prefix("---\r\n"))?;
@@ -148,10 +148,14 @@ fn front_matter(source: &str, allow_leading_comments: bool) -> Option<(&str, &st
             return (keys > 0).then(|| (&tail[..offset], &tail[offset + raw.len()..]));
         }
         // A heading before any fields is more likely a Markdown section.
-        if !allow_leading_comments && keys == 0 && line.starts_with('#') {
+        if keys == 0 && offset > 0 && line.trim().is_empty() {
             return None;
         }
         if !line.trim().is_empty() && !line.starts_with('#') {
+            if keys > 0 && line.starts_with("  - ") {
+                offset += raw.len();
+                continue;
+            }
             let (key, value) = line.split_once(':')?;
             if key.is_empty()
                 || !key
@@ -178,15 +182,43 @@ impl CodeFenceScanner {
         Self::process_cow(source, |chunk| Cow::Owned(transform(chunk))).into_owned()
     }
 
-    pub fn process_cow<'a, F>(source: &'a str, mut transform: F) -> Cow<'a, str>
+    pub fn process_cow<'a, F>(source: &'a str, transform: F) -> Cow<'a, str>
+    where
+        F: FnMut(&'a str) -> Cow<'a, str>,
+    {
+        Self::scan(source, false, transform)
+    }
+
+    fn scan<'a, F>(source: &'a str, math: bool, mut transform: F) -> Cow<'a, str>
     where
         F: FnMut(&'a str) -> Cow<'a, str>,
     {
         use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-        let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+        let parser = Parser::new_ext(source, Options::ENABLE_TABLES);
+        let mut ranges: Vec<_> = parser
+            .reference_definitions()
+            .iter()
+            .map(|(_, def)| def.span.clone())
+            .collect();
+        if !math {
+            // Split before escaped extension openers. CommonMark removes the backslash.
+            for i in memchr::memchr_iter(b'\\', source.as_bytes()) {
+                if matches!(source.as_bytes().get(i + 1), Some(b'[' | b'{' | b'!'))
+                    && source.as_bytes()[..i]
+                        .iter()
+                        .rev()
+                        .take_while(|&&b| b == b'\\')
+                        .count()
+                        % 2
+                        == 0
+                {
+                    ranges.push(i..i + 2);
+                }
+            }
+        }
         let mut block_start = None;
         let mut protected_depth = 0usize;
-        for (event, range) in Parser::new_ext(source, Options::ENABLE_TABLES).into_offset_iter() {
+        for (event, range) in parser.into_offset_iter() {
             match event {
                 Event::Start(Tag::CodeBlock(_) | Tag::Link { .. } | Tag::Image { .. }) => {
                     if protected_depth == 0 {
@@ -202,6 +234,13 @@ impl CodeFenceScanner {
                         }
                     }
                 }
+                // A comparison such as $a<b>c$ looks like an inline tag.
+                Event::InlineHtml(ref raw)
+                    if math
+                        && raw
+                            .strip_prefix('<')
+                            .and_then(|s| s.strip_suffix('>'))
+                            .is_some_and(|s| s.bytes().all(|c| c.is_ascii_alphabetic())) => {}
                 Event::Html(ref raw) | Event::InlineHtml(ref raw) if block_start.is_none() => {
                     let closing = if raw.starts_with("<span class=\"math-inline\">") {
                         Some("</span>")
@@ -210,7 +249,10 @@ impl CodeFenceScanner {
                     } else {
                         None
                     };
+                    // A block event can already contain the entire formula. Looking
+                    // past its closing tag would hide Markdown up to an unrelated div.
                     let end = closing
+                        .filter(|tag| !raw.contains(tag))
                         .and_then(|tag| {
                             source[range.end..]
                                 .find(tag)
@@ -223,7 +265,53 @@ impl CodeFenceScanner {
                 _ => {}
             }
         }
-        ranges.sort_by_key(|r| r.start);
+        ranges.sort_unstable_by_key(|r| r.start);
+        let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(ranges.len());
+        for r in ranges {
+            if let Some(last) = merged.last_mut().filter(|last| last.end >= r.start) {
+                last.end = last.end.max(r.end);
+            } else {
+                merged.push(r)
+            }
+        }
+        let mut ranges = merged;
+        // An insertion can contain a complete link. Keep destination and label
+        // protected, but replace paired delimiters on either side of the link.
+        let mut additions = Vec::new();
+        if !math && source.contains("{++") && source.contains("](") {
+            for pair in CRITIC_ADD_RE.find_iter(source) {
+                let first = ranges.partition_point(|r| r.end <= pair.start());
+                let end = ranges.partition_point(|r| r.start < pair.end());
+                if first < end
+                    && ranges[first].start >= pair.start() + 3
+                    && ranges[end - 1].end <= pair.end() - 3
+                {
+                    additions.push((pair.start(), r#"<ins class="critic-add">"#));
+                    additions.push((pair.end() - 3, "</ins>"));
+                }
+            }
+            ranges.extend(additions.iter().map(|(pos, _)| *pos..pos + 3));
+            ranges.sort_unstable_by_key(|r| r.start);
+        }
+        // A bare URL is otherwise parsed as strike/subscript when the path
+        // contains tildes. Leave existing links, literal code and definitions alone.
+        let mut urls = Vec::new();
+        if source.contains("://") && source.contains(['~', '^', '$']) {
+            let finder = linkify::LinkFinder::new();
+            for link in finder.links(source) {
+                if !link.as_str().contains(['~', '^', '$']) || !link.as_str().contains("://") {
+                    continue;
+                }
+                let index = ranges.partition_point(|r| r.end <= link.start());
+                if ranges.get(index).is_none_or(|r| r.start >= link.end()) {
+                    urls.push(link.start()..link.end());
+                }
+            }
+            ranges.extend(urls.iter().cloned());
+            ranges.sort_unstable_by_key(|r| r.start);
+        }
+        let mut urls = urls.into_iter().peekable();
+        let mut additions = additions.into_iter().peekable();
         let mut output: Option<String> = None;
         let mut cursor = 0;
         for range in ranges
@@ -235,14 +323,26 @@ impl CodeFenceScanner {
             }
             let chunk = &source[cursor..range.start];
             let changed = transform(chunk);
-            if !matches!(changed, Cow::Borrowed(_)) && output.is_none() {
+            let replacement = additions
+                .next_if(|(pos, _)| *pos == range.start)
+                .map(|(_, html)| html);
+            let url = urls.next_if(|url| url.start == range.start).is_some();
+            if (url || replacement.is_some() || !matches!(changed, Cow::Borrowed(_)))
+                && output.is_none()
+            {
                 let mut out = String::with_capacity(source.len());
                 out.push_str(&source[..cursor]);
                 output = Some(out);
             }
             if let Some(out) = &mut output {
                 out.push_str(&changed);
-                out.push_str(&source[range.clone()]);
+                if url {
+                    out.push('<')
+                }
+                out.push_str(replacement.unwrap_or(&source[range.clone()]));
+                if url {
+                    out.push('>')
+                }
             }
             cursor = range.end;
         }
@@ -255,9 +355,6 @@ pub struct MarkdownPipeline {
     is_dialect_explicit: bool,
 }
 
-static OBSIDIAN_CALLOUT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?m)^([ \t]*>[ \t]*)\[!([A-Za-z]+)\]([+-]?)[ \t]*(.*)$"#).unwrap()
-});
 static OBSIDIAN_EMBED_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"!\[\[([^\]]+)\]\]"#).unwrap());
 static OBSIDIAN_WIKILINK_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -323,24 +420,25 @@ impl MarkdownPipeline {
         let dialect = self.effective_dialect(source);
 
         let mut value = Self::preprocess_frontmatter(source);
-        value = apply(value, Self::preprocess_gitlab_toc);
         value = apply(value, Self::preprocess_admonitions);
-        value = apply(value, |s| Self::preprocess_obsidian(s, dialect));
-        value = apply(value, Self::preprocess_math);
-        value = apply(value, Self::preprocess_inline_markup);
+        value = apply(value, |s| Self::preprocess_math(s, dialect));
+        value = apply(value, |s| Self::preprocess_extensions(s, dialect));
         (value, dialect)
     }
 
     fn preprocess_frontmatter(source: &str) -> Cow<'_, str> {
-        let Some((yaml, rest)) = front_matter(source, false) else {
+        let Some((yaml, rest)) = front_matter(source) else {
             return Cow::Borrowed(source);
         };
         let mut table = String::from("**Document metadata**\n\n| Field | Value |\n|---|---|\n");
-        for (k, v) in yaml
-            .lines()
-            .filter(|s| !s.starts_with('#'))
-            .filter_map(|line| line.split_once(':'))
-        {
+        for line in yaml.lines().filter(|s| !s.starts_with('#')) {
+            let (k, v) = if let Some(item) = line.strip_prefix("  - ") {
+                ("↳", item)
+            } else if let Some(pair) = line.split_once(':') {
+                pair
+            } else {
+                continue;
+            };
             table.push_str("| ");
             table.push_str(k);
             table.push_str(" | ");
@@ -352,17 +450,41 @@ impl MarkdownPipeline {
         Cow::Owned(table)
     }
 
-    fn preprocess_gitlab_toc(source: &str) -> Cow<'_, str> {
-        if !FastScan::contains_token(source, "[[_TOC_]]")
-            && !FastScan::contains_token(source, "[TOC]")
-        {
+    fn preprocess_extensions(source: &str, dialect: MarkdownDialect) -> Cow<'_, str> {
+        let wiki = dialect == MarkdownDialect::Obsidian && source.contains("[[");
+        let toc = source.contains("[TOC]") || source.contains("[[_TOC_]]");
+        let inline = Self::has_critic_markup(source)
+            || FastScan::count_ascii(source, b'~', 2)
+            || FastScan::count_ascii(source, b'^', 2);
+        if !wiki && !toc && !inline {
             return Cow::Borrowed(source);
         }
         CodeFenceScanner::process_cow(source, |chunk| {
-            GITLAB_TOC_RE.replace_all(
-                chunk,
-                "<p class=\"toc-placeholder\"><a href=\"#mdvu-toc-panel\">Table of Contents</a></p>",
-            )
+            let mut value = Cow::Borrowed(chunk);
+            if toc && chunk.contains("TOC") {
+                let offset = chunk.as_ptr() as usize - source.as_ptr() as usize;
+                value=GITLAB_TOC_RE.replace_all(chunk,|caps:&Captures| {
+                    let matched=caps.get(0).unwrap();
+                    let a=offset+matched.start();
+                    let b=offset+matched.end();
+                    if (a>0 && source.as_bytes()[a-1]!=b'\n') || (b<source.len() && source.as_bytes()[b]!=b'\n') {
+                        return matched.as_str().to_string()
+                    }
+                    "<p class=\"toc-placeholder\"><a href=\"#mdvu-toc-panel\">Table of Contents</a></p>\n".to_string()
+                });
+            }
+            if wiki && value.contains("[[") {
+                value = apply(value, Self::preprocess_obsidian);
+                if inline {
+                    // Protect generated links just like ordinary Markdown links.
+                    return apply(value, |s| {
+                        CodeFenceScanner::process_cow(s, Self::preprocess_inline_markup)
+                    });
+                }
+            } else if inline {
+                value = apply(value, Self::preprocess_inline_markup);
+            }
+            value
         })
     }
 
@@ -374,233 +496,182 @@ impl MarkdownPipeline {
             return Cow::Borrowed(source);
         }
 
-        let mut output = Vec::new();
-        let mut in_mkdocs = false;
-        let mut mkdocs_pending_blank_lines = 0;
-        let mut in_colon_admonition = false;
-        let mut active_fence: Option<String> = None;
-
-        macro_rules! end_mkdocs {
-            () => {
-                if in_mkdocs {
-                    #[allow(unused_assignments)]
-                    {
-                        in_mkdocs = false;
-                    }
-                    mkdocs_pending_blank_lines = 0;
-                    output.push(String::new());
-                    output.push("<!-- -->".to_string());
-                    output.push(String::new());
-                }
-            };
+        use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
+        enum State {
+            Plain,
+            MkDocs(usize),
+            Colon,
         }
-
-        for line in source.lines() {
-            let trimmed = line.trim();
-            let candidate = line.trim_start_matches(' ');
-            let fence_line = (line.len() - candidate.len() <= 3 && !candidate.starts_with('\t'))
-                .then(|| candidate.trim_end());
-
-            if let Some(ref fence) = active_fence {
-                if fence_line.is_some_and(|candidate| {
-                    candidate.starts_with(fence)
-                        && candidate.bytes().all(|c| c == fence.as_bytes()[0])
-                }) {
-                    active_fence = None;
-                }
-                if in_colon_admonition {
-                    output.push(format!("> {line}"));
-                } else {
-                    output.push(line.to_string());
-                }
-            } else if in_mkdocs && (line.starts_with("    ") || line.starts_with('\t')) {
-                while mkdocs_pending_blank_lines > 0 {
-                    output.push(">".to_string());
-                    mkdocs_pending_blank_lines -= 1;
-                }
-                let stripped = if let Some(stripped) = line.strip_prefix("    ") {
-                    stripped
-                } else {
-                    &line[1..]
-                };
-                output.push(format!("> {stripped}"));
-            } else if in_mkdocs && trimmed.is_empty() {
-                mkdocs_pending_blank_lines += 1;
-            } else if !in_colon_admonition
-                && (line.starts_with("    ") || line.trim_start_matches(' ').starts_with('\t'))
-            {
-                output.push(line.to_string());
-            } else if let Some(opener) = fence_line
-                .filter(|candidate| candidate.starts_with("```") || candidate.starts_with("~~~"))
-            {
-                let fence_char = opener.chars().next().unwrap();
-                let count = opener.chars().take_while(|&c| c == fence_char).count();
-                active_fence = Some(fence_char.to_string().repeat(count));
-                if in_colon_admonition {
-                    output.push(format!("> {line}"));
-                } else {
-                    end_mkdocs!();
-                    output.push(line.to_string());
-                }
-            } else if in_colon_admonition {
-                if COLON_END_RE.is_match(line) {
-                    in_colon_admonition = false;
-                    output.push(String::new());
-                    output.push("<!-- -->".to_string());
-                    output.push(String::new());
-                } else {
-                    output.push(format!("> {line}"));
-                }
-            } else {
-                if in_mkdocs {
-                    end_mkdocs!();
-                }
-                if trimmed.starts_with('!') || trimmed.starts_with('?') || trimmed.starts_with(':')
-                {
-                    if let Some(caps) = MKDOCS_START_RE.captures(line) {
-                        end_mkdocs!();
-                        in_mkdocs = true;
-                        let marker = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-                        let ad_type = caps
-                            .get(3)
-                            .map(|m| m.as_str())
-                            .unwrap_or("")
-                            .to_ascii_uppercase();
-                        let title = caps.get(4).map(|m| m.as_str()).unwrap_or("");
-                        let fold = if marker.starts_with("???+") {
-                            "+"
-                        } else if marker.starts_with("???") {
-                            "-"
-                        } else {
-                            ""
-                        };
-                        let title_part = if title.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" {title}")
-                        };
-                        output.push(format!("> [!{ad_type}]{fold}{title_part}"));
-                    } else if let Some(caps) = COLON_START_RE.captures(line) {
-                        end_mkdocs!();
-                        in_colon_admonition = true;
-                        let ad_type = caps
-                            .get(2)
-                            .map(|m| m.as_str())
-                            .unwrap_or("")
-                            .to_ascii_uppercase();
-                        let title = caps.get(3).map(|m| m.as_str()).unwrap_or("");
-                        let title_part = if title.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" {title}")
-                        };
-                        output.push(format!("> [!{ad_type}]{title_part}"));
-                    } else {
-                        output.push(line.to_string());
-                    }
-                } else {
-                    output.push(line.to_string());
-                }
-            }
-        }
-
-        Cow::Owned(output.join("\n"))
-    }
-
-    fn preprocess_obsidian(source: &str, dialect: MarkdownDialect) -> Cow<'_, str> {
-        let has_callout = FastScan::contains_token(source, "[!");
-        let has_wiki =
-            dialect == MarkdownDialect::Obsidian && FastScan::contains_token(source, "[[");
-        if !has_callout && !has_wiki {
+        if !source.lines().any(|line| {
+            let candidate = line.trim_start();
+            line.len() - candidate.len() < 4
+                && candidate.starts_with(['!', '?', ':'])
+                && (MKDOCS_START_RE.is_match(line) || COLON_START_RE.is_match(line))
+        }) {
             return Cow::Borrowed(source);
         }
-
-        CodeFenceScanner::process_cow(source, |chunk| {
-            let mut text: Cow<'_, str> = Cow::Borrowed(chunk);
-            if has_callout && FastScan::contains_token(&text, "[!") {
-                if let Cow::Owned(replaced) =
-                    OBSIDIAN_CALLOUT_RE.replace_all(&text, |caps: &Captures| {
-                        let indent = &caps[1];
-                        let callout_type = caps[2].to_ascii_uppercase();
-                        let fold = &caps[3];
-                        let title = &caps[4];
-                        format!("{indent}**MDVU-CALLOUT-{callout_type}{fold}** {title}\n{indent}")
-                    })
-                {
-                    text = Cow::Owned(replaced);
-                }
+        let mut protected = Parser::new(source)
+            .into_offset_iter()
+            .filter_map(|(event, span)| {
+                matches!(
+                    event,
+                    Event::Start(Tag::HtmlBlock | Tag::CodeBlock(CodeBlockKind::Fenced(_)))
+                )
+                .then_some(span)
+            })
+            .peekable();
+        let mut state = State::Plain;
+        let mut output = String::with_capacity(source.len());
+        let mut offset = 0;
+        for raw in source.split_inclusive('\n') {
+            let line = raw.trim_end_matches(['\r', '\n']);
+            while protected.peek().is_some_and(|span| span.end <= offset) {
+                protected.next();
             }
-            if has_wiki && FastScan::contains_token(&text, "![[") {
-                if let Cow::Owned(replaced) =
-                    OBSIDIAN_EMBED_RE.replace_all(&text, |caps: &Captures| {
-                        let target = &caps[1];
-                        let media_link = target.rsplit_once('.').is_some_and(|(_, ext)| {
-                            matches!(
-                                ext.to_ascii_lowercase().as_str(),
-                                "mp3"
-                                    | "wav"
-                                    | "ogg"
-                                    | "m4a"
-                                    | "flac"
-                                    | "opus"
-                                    | "mp4"
-                                    | "webm"
-                                    | "mov"
-                                    | "pdf"
-                            )
-                        });
-                        let prefix = if media_link { "" } else { "!" };
-                        format!(
-                            "{prefix}[{}](<{}>)",
-                            target.replace('[', "\\[").replace(']', "\\]"),
-                            encode_destination(target)
-                        )
-                    })
-                {
-                    text = Cow::Owned(replaced);
-                }
-            }
-            if has_wiki && FastScan::contains_token(&text, "[[") {
-                if let Cow::Owned(replaced) =
-                    OBSIDIAN_WIKILINK_RE.replace_all(&text, |caps: &Captures| {
-                        let target_base = &caps[1];
-                        let anchor = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-                        if target_base.is_empty() && anchor.is_empty() {
-                            return caps[0].to_owned();
+            let literal = protected
+                .peek()
+                .is_some_and(|span| span.start < offset + raw.len());
+            offset += raw.len();
+            match &mut state {
+                State::MkDocs(blank) => {
+                    if let Some(content) = line
+                        .strip_prefix("    ")
+                        .or_else(|| line.strip_prefix('\t'))
+                    {
+                        for _ in 0..*blank {
+                            output.push_str(">\n")
                         }
-                        let label = caps
-                            .get(3)
-                            .map(|m| m.as_str())
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or(if target_base.is_empty() {
-                                &anchor[1..]
-                            } else {
-                                target_base
-                            });
-                        let fragment = if target_base.is_empty() {
-                            format!("#{}", crate::parser::base_slug(&anchor[1..]))
-                        } else {
-                            anchor.to_owned()
-                        };
-                        let target = if target_base.is_empty()
-                            || target_base.to_ascii_lowercase().ends_with(".md")
-                        {
-                            target_base.to_string()
-                        } else {
-                            format!("{target_base}.md")
-                        };
-                        format!(
-                            "[{}](<{}>)",
-                            label.replace('[', "\\[").replace(']', "\\]"),
-                            encode_destination(&format!("{target}{fragment}"))
-                        )
-                    })
-                {
-                    text = Cow::Owned(replaced);
+                        *blank = 0;
+                        output.push_str("> ");
+                        output.push_str(content);
+                        output.push('\n');
+                        continue;
+                    }
+                    if line.trim().is_empty() {
+                        *blank += 1;
+                        continue;
+                    }
+                    output.push_str("\n<!-- -->\n\n");
+                    state = State::Plain;
                 }
+                State::Colon => {
+                    if !literal && COLON_END_RE.is_match(line) {
+                        state = State::Plain;
+                        output.push_str("\n<!-- -->\n\n");
+                    } else {
+                        output.push_str("> ");
+                        output.push_str(raw)
+                    }
+                    continue;
+                }
+                State::Plain => {}
             }
-            text
-        })
+            if literal || line.starts_with("    ") || line.trim_start_matches(' ').starts_with('\t')
+            {
+                output.push_str(raw);
+                continue;
+            }
+            let (kind, fold, title) = if let Some(caps) = MKDOCS_START_RE.captures(line) {
+                state = State::MkDocs(0);
+                let fold = match &caps[2] {
+                    "???+" => "+",
+                    "???" => "-",
+                    _ => "",
+                };
+                (caps[3].to_ascii_uppercase(), fold, caps.get(4))
+            } else if let Some(caps) = COLON_START_RE.captures(line) {
+                state = State::Colon;
+                (caps[2].to_ascii_uppercase(), "", caps.get(3))
+            } else {
+                output.push_str(raw);
+                continue;
+            };
+            output.push_str(&format!("> [!{kind}]{fold}"));
+            if let Some(title) = title {
+                output.push(' ');
+                output.push_str(title.as_str())
+            }
+            output.push('\n');
+        }
+        Cow::Owned(output)
+    }
+
+    fn preprocess_obsidian(chunk: &str) -> Cow<'_, str> {
+        let mut text: Cow<'_, str> = Cow::Borrowed(chunk);
+        if FastScan::contains_token(&text, "![[") {
+            if let Cow::Owned(replaced) = OBSIDIAN_EMBED_RE.replace_all(&text, |caps: &Captures| {
+                let (target, caption) = caps[1].split_once('|').unwrap_or((&caps[1], ""));
+                let label = if caption.is_empty() || caption.parse::<u32>().is_ok() {
+                    target
+                } else {
+                    caption
+                };
+                let path = target.split('#').next().unwrap_or(target);
+                let media_link = path.rsplit_once('.').is_some_and(|(_, ext)| {
+                    matches!(
+                        ext.to_ascii_lowercase().as_str(),
+                        "mp3"
+                            | "wav"
+                            | "ogg"
+                            | "m4a"
+                            | "flac"
+                            | "opus"
+                            | "mp4"
+                            | "webm"
+                            | "mov"
+                            | "pdf"
+                    )
+                });
+                let prefix = if media_link { "" } else { "!" };
+                format!(
+                    "{prefix}[{}](<{}>)",
+                    label.replace('[', "\\[").replace(']', "\\]"),
+                    encode_destination(target)
+                )
+            }) {
+                text = Cow::Owned(replaced);
+            }
+        }
+        if FastScan::contains_token(&text, "[[") {
+            if let Cow::Owned(replaced) =
+                OBSIDIAN_WIKILINK_RE.replace_all(&text, |caps: &Captures| {
+                    let target_base = &caps[1];
+                    let anchor = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+                    if target_base.is_empty() && anchor.is_empty() {
+                        return caps[0].to_owned();
+                    }
+                    let label = caps
+                        .get(3)
+                        .map(|m| m.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(if target_base.is_empty() {
+                            &anchor[1..]
+                        } else {
+                            target_base
+                        });
+                    let fragment = if target_base.is_empty() {
+                        format!("#{}", crate::parser::base_slug(&anchor[1..]))
+                    } else {
+                        anchor.to_owned()
+                    };
+                    let target = if target_base.is_empty()
+                        || crate::navigator::is_markdown_file(std::path::Path::new(target_base))
+                    {
+                        target_base.to_string()
+                    } else {
+                        format!("{target_base}.md")
+                    };
+                    format!(
+                        "[{}](<{}>)",
+                        label.replace('[', "\\[").replace(']', "\\]"),
+                        encode_destination(&format!("{target}{fragment}"))
+                    )
+                })
+            {
+                text = Cow::Owned(replaced);
+            }
+        }
+        text
     }
 
     fn has_critic_markup(source: &str) -> bool {
@@ -665,18 +736,10 @@ impl MarkdownPipeline {
         {
             return Cow::Borrowed(source);
         }
-        // Both transformations protect the same Markdown ranges. Parse them
-        // once, retaining the order and avoiding another full-document copy.
-        CodeFenceScanner::process_cow(source, |chunk| {
-            let value = Self::preprocess_critic_markup(chunk);
-            apply(value, |text| {
-                if FastScan::count_ascii(text, b'~', 2) || FastScan::count_ascii(text, b'^', 2) {
-                    Self::scan_sub_sup_underline(text)
-                } else {
-                    Cow::Borrowed(text)
-                }
-            })
-        })
+        apply(
+            Self::preprocess_critic_markup(source),
+            Self::scan_sub_sup_underline,
+        )
     }
 
     /// Single-pass scanner for `^^underline^^`, `^sup^`, and `~sub~` that safely skips:
@@ -832,76 +895,77 @@ impl MarkdownPipeline {
         }
     }
 
-    fn preprocess_math(source: &str) -> Cow<'_, str> {
+    fn preprocess_math(source: &str, dialect: MarkdownDialect) -> Cow<'_, str> {
         if !FastScan::count_ascii(source, b'$', 2) {
             return Cow::Borrowed(source);
         }
 
-        CodeFenceScanner::process_cow(source, |chunk| {
+        CodeFenceScanner::scan(source, true, |chunk| {
             if !FastScan::count_ascii(chunk, b'$', 2) {
                 return Cow::Borrowed(chunk);
             }
-            Self::scan_math_in_chunk(chunk)
+            Self::scan_math_in_chunk(chunk, dialect)
         })
     }
 
-    fn scan_math_in_chunk(chunk: &str) -> Cow<'_, str> {
+    fn scan_math_in_chunk(chunk: &str, dialect: MarkdownDialect) -> Cow<'_, str> {
         let bytes = chunk.as_bytes();
-        let mut inline_closes = Vec::new();
-        let mut display_closes = Vec::new();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'\\' {
-                i += 2;
-                continue;
-            }
-            if bytes[i] == b'$' {
-                if i + 1 < bytes.len() && bytes[i + 1] == b'$' {
-                    display_closes.push(i);
-                    i += 2;
-                    continue;
-                }
-                if i > 0 && !bytes[i - 1].is_ascii_whitespace() {
-                    inline_closes.push(i);
-                }
-            }
-            i += 1;
-        }
-        let (mut inline_idx, mut display_idx, mut cursor, mut copied) = (0, 0, 0, 0);
-        let mut line_end = 0;
+        // A filename may contain dollars. A formula opened before a link-like
+        // sequence still owns its contents, e.g. $[[x]]$.
+        let mut links = (dialect == MarkdownDialect::Obsidian && chunk.contains("[["))
+            .then(|| OBSIDIAN_WIKILINK_RE.find_iter(chunk).peekable());
+        let (mut cursor, mut copied) = (0, 0);
         let mut display_prefix_end = 0;
         let mut display_line_is_blank = true;
         let mut output: Option<String> = None;
         while cursor < bytes.len() {
+            if bytes[cursor] == b'[' {
+                if let Some(links) = &mut links {
+                    while links.peek().is_some_and(|m| m.start() < cursor) {
+                        links.next();
+                    }
+                    if let Some(link) = links.next_if(|m| m.start() == cursor) {
+                        cursor = link.end();
+                        continue;
+                    }
+                }
+            }
             if bytes[cursor] == b'\\' {
                 cursor += 2;
                 continue;
             }
-            if cursor >= line_end {
-                line_end = memchr::memchr2(b'\n', b'\r', &bytes[cursor..])
-                    .map(|n| cursor + n)
-                    .unwrap_or(bytes.len());
-            }
             if bytes[cursor] == b'$' {
                 let display = bytes.get(cursor + 1) == Some(&b'$');
                 let start = cursor + if display { 2 } else { 1 };
-                let close = if display {
-                    while display_idx < display_closes.len() && display_closes[display_idx] < start
-                    {
-                        display_idx += 1;
+                // Inspect only the next unescaped delimiter. A rejected inline
+                // closer may itself open a formula after a currency amount.
+                let mut scan = start;
+                let mut close = None;
+                while scan < bytes.len() {
+                    match bytes[scan] {
+                        b'\\' => {
+                            scan += 2;
+                            continue;
+                        }
+                        b'\n' | b'\r' if !display => break,
+                        b'$' if display && bytes.get(scan + 1) == Some(&b'$') => {
+                            close = Some(scan);
+                            break;
+                        }
+                        b'$' if !display => {
+                            if scan > start
+                                && !bytes[start].is_ascii_whitespace()
+                                && !bytes[scan - 1].is_ascii_whitespace()
+                                && bytes.get(scan + 1) != Some(&b'$')
+                            {
+                                close = Some(scan)
+                            }
+                            break;
+                        }
+                        _ => {}
                     }
-                    display_closes.get(display_idx).copied()
-                } else if start < bytes.len() && !bytes[start].is_ascii_whitespace() {
-                    while inline_idx < inline_closes.len() && inline_closes[inline_idx] <= start {
-                        inline_idx += 1;
-                    }
-                    inline_closes
-                        .get(inline_idx)
-                        .copied()
-                        .filter(|n| *n < line_end)
-                } else {
-                    None
-                };
+                    scan += 1;
+                }
                 if let Some(end) = close {
                     let out = output.get_or_insert_with(|| String::with_capacity(chunk.len() + 64));
                     out.push_str(&chunk[copied..cursor]);
@@ -947,6 +1011,13 @@ impl MarkdownPipeline {
                     }
                     out.push_str(if display { "</div>" } else { "</span>" });
                     cursor = end + if display { 2 } else { 1 };
+                    if block
+                        && bytes
+                            .get(cursor)
+                            .is_some_and(|b| matches!(b, b'\r' | b'\n'))
+                    {
+                        out.push('\n');
+                    }
                     copied = cursor;
                     continue;
                 }
@@ -971,6 +1042,8 @@ fn encode_destination(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
         match ch {
+            '%' => out.push_str("%25"),
+            '?' => out.push_str("%3F"),
             ' ' => out.push_str("%20"),
             '<' => out.push_str("%3C"),
             '>' => out.push_str("%3E"),

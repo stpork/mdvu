@@ -32,3 +32,21 @@ test('standalone math reports the unavailable typesetter', async () => {
     await assert.rejects(render(renderer, ["' Preamble", `@start${directive}`, 'x^2', `@end${directive}`]), /typesetting is unavailable/);
   }
 });
+
+test('PlantUML fits negative label coordinates and preserves unrelated SVG', async () => {
+  const svg = '<svg viewBox="0 0 100 50" width="100" height="50">' +
+    '<rect x="10" y="-10.5" width="30" fill="#E8E8FF" stroke="#E8E8FF"/>' +
+    '<text x="-3.89" y="5">host x="-500"</text></svg>';
+  const renderer = createPlantUMLRenderer({renderToString(lines, done) { done(svg); }}, {});
+  const regex = await render(renderer, ['@startregex', '@endregex'], {dark: true});
+  assert.match(regex, /viewBox="-6 -13 108 65" width="108" height="65"/);
+  assert.match(regex, /width="30" fill="#343451" stroke="#343451"/);
+  assert.match(regex, /host x="-500"/);
+  const light = await render(renderer, ['@startregex', '@endregex']);
+  assert.match(light, /fill="#E8E8FF"/);
+  for (const type of ['packetdiag', 'salt', 'gantt']) {
+    const output = await render(renderer, [`@start${type}`, `@end${type}`]);
+    assert.match(output, /viewBox="-6 -13 108 65"/);
+  }
+  assert.equal(await render(renderer, ['@startuml', '@enduml']), svg);
+});

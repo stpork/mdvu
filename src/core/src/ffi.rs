@@ -7,7 +7,7 @@ use crate::assets::{
 };
 use crate::navigator::DiagramCache;
 use crate::pipeline::MarkdownDialect;
-use crate::template::make_html_selective;
+use crate::RenderOptions;
 
 #[derive(Default)]
 pub struct MdvuDocument {
@@ -173,6 +173,58 @@ pub unsafe extern "C" fn mdvu_render_body_bytes(
 /// `source` must be readable for `source_len` bytes (null is allowed for zero length).
 /// Other non-null inputs must be readable, NUL-terminated strings for this call.
 #[no_mangle]
+pub unsafe extern "C" fn mdvu_export_html_bytes(
+    source: *const c_char,
+    source_len: usize,
+    title_override: *const c_char,
+    dialect_str: *const c_char,
+    theme_str: *const c_char,
+    full_width: bool,
+    base_url: *const c_char,
+    embed_engines: bool,
+    is_dialect_explicit: bool,
+    enable_diagrams: bool,
+) -> *mut MdvuDocument {
+    let source_str = match source_bytes(source, source_len) {
+        Some(s) => s,
+        None => return std::ptr::null_mut(),
+    };
+
+    let dialect_slice = c_str_to_rust(dialect_str);
+    let dialect = dialect_slice
+        .and_then(MarkdownDialect::from_str_name)
+        .unwrap_or(MarkdownDialect::Generic);
+
+    let theme = c_str_to_rust(theme_str).unwrap_or("system");
+    let base = c_str_to_rust(base_url);
+
+    let options = RenderOptions {
+        title_override: c_str_to_rust(title_override),
+        dialect,
+        is_dialect_explicit,
+        theme,
+        full_width,
+        base_url: base,
+        embed_diagram_engines: embed_engines,
+        enable_diagrams,
+    };
+    match options
+        .export(source_str)
+        .ok()
+        .and_then(|html| CString::new(html).ok())
+    {
+        Some(html) => Box::into_raw(Box::new(MdvuDocument {
+            html,
+            ..Default::default()
+        })),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Render with metadata for legacy clients.
+/// # Safety
+/// All non-null strings must be valid C strings. The source must have source_len readable bytes.
+#[no_mangle]
 pub unsafe extern "C" fn mdvu_render_to_html_bytes(
     source: *const c_char,
     source_len: usize,
@@ -198,41 +250,26 @@ pub unsafe extern "C" fn mdvu_render_to_html_bytes(
     let theme = c_str_to_rust(theme_str).unwrap_or("system");
     let base = c_str_to_rust(base_url);
 
-    let (rendered, effective_dialect) = crate::render_markdown_body(
-        source_str,
+    let options = RenderOptions {
+        title_override: c_str_to_rust(title_override),
         dialect,
         is_dialect_explicit,
         theme,
-        enable_diagrams,
-    );
-
-    let override_title = c_str_to_rust(title_override).map(|s| s.to_string());
-    let has_title = override_title.is_some() || rendered.title.is_some();
-    let final_title = override_title
-        .or(rendered.title)
-        .unwrap_or_else(|| "MDVu Document".to_string());
-
-    let (embed_katex, embed_mermaid, embed_plantuml) = if embed_engines {
-        (
-            rendered.has_math,
-            rendered.has_mermaid,
-            rendered.has_plantuml,
-        )
-    } else {
-        (false, false, false)
-    };
-
-    let html = make_html_selective(
-        &rendered.body,
-        &final_title,
-        theme,
         full_width,
-        base,
-        embed_katex,
-        embed_mermaid,
-        embed_plantuml,
-    );
-
+        base_url: base,
+        embed_diagram_engines: embed_engines,
+        enable_diagrams,
+    };
+    let (rendered, effective_dialect) = options.parse(source_str);
+    let Ok(html) = options.page(&rendered) else {
+        return std::ptr::null_mut();
+    };
+    let has_title = options.title_override.is_some() || rendered.title.is_some();
+    let final_title = options
+        .title_override
+        .map(str::to_owned)
+        .or(rendered.title)
+        .unwrap_or_else(|| "MDVu Document".to_owned());
     let toc_json = serde_json::to_string(&rendered.toc).unwrap_or_else(|_| "[]".to_string());
 
     let doc = Box::new(MdvuDocument {

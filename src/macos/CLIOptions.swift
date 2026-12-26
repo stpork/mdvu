@@ -35,13 +35,6 @@ enum MarkdownDialect: String, CaseIterable {
 enum ThemeChoice: String { case system, light, dark }
 
 enum MarkdownDocument {
-    static let supportedExtensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
-    static let diagramLanguages = [
-        "mmd": "mermaid", "mermaid": "mermaid",
-        "puml": "plantuml", "plantuml": "plantuml", "pu": "plantuml", "iuml": "plantuml", "wsd": "plantuml",
-        "zenuml": "zenuml", "dot": "dot", "gv": "dot"
-    ]
-
     static var supportedDocumentExtensions: [String] {
         (Array(supportedExtensions) + Array(diagramLanguages.keys)).sorted()
     }
@@ -53,7 +46,11 @@ enum MarkdownDocument {
     static func prepareSource(_ source: String, for url: URL) -> String {
         guard let language = diagramLanguages[url.pathExtension.lowercased()] else { return source }
         let source = source.first == "\u{FEFF}" ? String(source.dropFirst()) : source
-        let width = source.split(whereSeparator: { $0 != "~" }).map(\.count).max() ?? 0
+        var width = 0, run = 0
+        for byte in source.utf8 {
+            run = byte == 126 ? run + 1 : 0
+            width = max(width, run)
+        }
         let fence = String(repeating: "~", count: max(3, width + 1))
         return "\(fence)\(language)\n\(source)\n\(fence)\n"
     }

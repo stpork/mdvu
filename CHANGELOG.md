@@ -4,6 +4,17 @@ All notable changes to **mdvu** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Keep PlantUML regex captions and packet offsets inside the SVG, allow room for Salt and Gantt labels, and improve dark-mode contrast for named regex groups in the reader and HTML exports.
+
+### Changed
+
+- Upgrade the offline renderer to Mermaid 13.0.0 with built-in ZenUML, JSON diagrams and explicit ELK layout registration. The compressed Mermaid bundle is 25% smaller.
+- Update KaTeX to 0.19.2, the Windows file watcher to notify 9.0.1 and the locked Rust dependencies.
+
 ## [0.6.1] - 2026-12-14
 
 ### Fixed

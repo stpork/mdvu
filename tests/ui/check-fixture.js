@@ -1,3 +1,4 @@
+window.__mdvuProfileDiagrams=true;
 // Executed by the native test harness after the article is installed.
 (async () => {
   if (window.__mdvuAuditRunning) return;
@@ -139,7 +140,7 @@
     const word = (article.textContent.match(/[A-Za-z\p{L}\p{N}]{3,20}/u) || [])[0];
     if (word) {
       const found = window.__mdvuFind.search(word);
-      checks.find = found.count > 0 && roots().reduce((count,root)=>count+root.querySelectorAll('.find-match').length,0) === found.count;
+      checks.find = found.count > 0 && roots().some(root=>root.querySelector('.find-match.find-current')) && found.current === 1;
       const next = window.__mdvuFind.next(), previous = window.__mdvuFind.previous();
       checks.findNavigation = next.count === found.count && previous.current === 1;
       window.__mdvuFind.clear();
@@ -204,13 +205,48 @@
     checkpoint('controls');
     if(fullControls)await window.__mdvuCheckControls({checks,metrics:performanceMetrics,article,nextFrame,pause,fullscreen:window.__mdvuTimingMode!=='timer'});
     checkpoint('controls-finished');
+    if (document.getElementById('mdvu-one-screen')) {
+      const callouts = article.querySelector('#mdvu-one-screen .syntax-grid');
+      checks.foldedCalloutTitles = callouts?.querySelector('details:not([open]) summary')?.textContent === 'MkDocs ???'
+        && callouts.querySelector('details[open] summary')?.textContent === 'MkDocs ???+';
+      const editorial = article.querySelector('#mdvu-one-screen .editorial');
+      checks.editorialAfterMath = editorial?.querySelector('ins.critic-add')?.textContent === 'Added'
+        && editorial.querySelector('del.critic-del')?.textContent === 'removed'
+        && editorial.querySelector('mark.critic-mark')?.textContent === 'Important'
+        && editorial.querySelector('sub')?.textContent === '2'
+        && editorial.querySelector('sup')?.textContent === '2'
+        && editorial.querySelector('u')?.textContent === 'underlined';
+      const probe = document.createElement('p');
+      const token = 'mdvuQZ';
+      const text = (token + ' αβ привет ').repeat(10000);
+      probe.textContent = text;
+      const original = probe.firstChild;
+      article.append(probe);
+      const find = window.__mdvuFind;
+      try {
+        const begin = performance.now();
+        const hits = find.search(token);
+        performanceMetrics.longParagraphFindMs = performance.now() - begin;
+        const marks = probe.querySelectorAll('.find-match');
+        checks.longParagraphFind = hits.count === 10000 && marks.length > 0 && marks.length <= 128
+          && marks[0].classList.contains('find-current') && probe.textContent === text;
+        checks.longParagraphWrap = find.previous().current === 10000
+          && probe.querySelector('.find-current')?.textContent === token && find.next().current === 1;
+      } finally {
+        find.clear();
+        checks.longParagraphRestore = probe.childNodes.length === 1
+          && probe.firstChild === original && original.data === text;
+        probe.remove();
+      }
+    }
     await pause(400);
     // Keep the window at its initial reading position for the captured screenshot.
     document.getElementById('mdvu-main-content')?.scrollTo(0,0); window.scrollTo(0,0);
     const diagramErrors=[...article.querySelectorAll('.diagram-error')].map(n=>({message:n.querySelector('small')?.textContent,source:n.querySelector('pre')?.textContent}));
     const expected=window.__mdvuExpectedDiagramErrors||[];
-    const normalize=s=>(s||'').replace(/\r\n/g,'\n').trim();
-    checks.diagramErrors=diagramErrors.length===expected.length&&diagramErrors.every(e=>expected.some(known=>normalize(known.source)===normalize(e.source)&&(!known.message||known.message===e.message)));
+    checks.diagramErrors=matchesErrors(diagramErrors,expected);
+    const media=checkMedia(article,window.__mdvuContentPolicy||{});
+    checks.media=media.passed;
     checks.diagrams=[...article.querySelectorAll('figure.diagram')].every(n=>n.classList.contains('diagram-error')||window.__mdvuHasDiagramSVG?.(n));
     if(window.__mdvuAuditIdleProbe)await pause(5500);
     const timerOnly=window.__mdvuTimingMode==='timer';
