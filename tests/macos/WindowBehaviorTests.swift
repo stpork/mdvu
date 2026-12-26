@@ -4,6 +4,17 @@ import Testing
 
 @MainActor
 struct WindowBehaviorTests {
+    @Test func storeLinksRequestAccessOnlyForAnUnreadableFolder() throws {
+        let target = try #require(URL(string: "file:///private/notes/next.md#section"))
+        let parent = target.deletingLastPathComponent().path
+        let route = MarkdownLinkRouting.folderToRequest(for:storeBuild:canRead:)
+        #expect(route(target, true, { _ in false })?.path == parent)
+        #expect(route(target, false, { _ in false }) == nil)
+        #expect(route(target, true, { $0 == target.path }) == nil)
+        #expect(route(target, true, { $0 == parent }) == nil)
+        #expect(route(target.appendingPathExtension("pdf"), true, { _ in false }) == nil)
+    }
+
     @Test func filenameOpenWaitsForTheDoubleClickInterval() async throws {
         let pending = DelayedTitlebarOpen(interval: 0.03)
         var opened = false

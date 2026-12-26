@@ -154,6 +154,10 @@ cargo build --release -p mdvu-windows --bin mdvu
 
 ### 4. macOS Manual Installation
 
+For unattended CLI jobs, install the Developer ID build from GitHub Releases or Homebrew and point the shell link at that copy. The Mac App Store build runs in App Sandbox with read-only access to user-selected files. Command-line paths alone cannot grant access to external inputs or output destinations. Check the link target if you change installation channels.
+
+In the Mac App Store build, choose **File → Open** and select the project or vault folder to browse neighboring files and load relative resources. Opening a single note grants access only to that note. MDVu can ask for folder access when you follow a link to another document.
+
 1. Download the `.dmg` or `.zip` from [Releases](https://github.com/stpork/mdvu/releases).
 2. Move `mdvu.app` into `/Applications` (or `~/Applications`).
 3. If macOS says it cannot verify the developer, follow [If macOS blocks MDVu](#if-macos-blocks-mdvu).

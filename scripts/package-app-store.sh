@@ -8,9 +8,15 @@ version=$(tr -d '[:space:]' < version.txt)
 build=${APP_STORE_BUILD:-1}
 [[ "$build" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid build number" >&2; exit 1; }
 out="$PWD/dist/app-store"
-app="$out/mdvu.app"
-pkg="$out/mdvu-$version-$build.pkg"
 mkdir -p "$out"
+# SwiftPM and the universal linker share intermediates in this checkout.
+lock="$out/.packaging"
+mkdir "$lock" || { echo "Another Store build holds $lock." >&2; exit 1; }
+trap 'rmdir "$lock"' EXIT
+stage=$(mktemp -d "$out/.stage.XXXXXX")
+trap 'rm -rf "$stage"; rmdir "$lock"' EXIT
+app="$stage/mdvu.app"
+pkg="$stage/mdvu-$version-$build.pkg"
 make universal APP="$app"
 
 info="$app/Contents/Info.plist"
@@ -20,8 +26,7 @@ plutil -insert LSApplicationCategoryType -string public.app-category.productivit
 plutil -insert CFBundleDisplayName -string MDVu "$info"
 cp packaging/macos/PrivacyInfo.xcprivacy "$app/Contents/Resources/"
 
-icons=$(mktemp -d "$PWD/.build/store-icons.XXXXXX")
-trap 'rm -rf "$icons"' EXIT
+icons="$stage"
 mkdir "$icons/mdvu.iconset"
 for size in 16 32 128 256 512; do
     for scale in 1 2; do
@@ -38,3 +43,11 @@ codesign --force --sign "$APP_STORE_IDENTITY" --entitlements packaging/macos/App
 codesign --verify --deep --strict --verbose=2 "$app"
 productbuild --component "$app" /Applications --sign "$APP_STORE_INSTALLER" "$pkg"
 pkgutil --check-signature "$pkg"
+pkgutil --expand-full "$pkg" "$stage/expanded"
+payload="$stage/expanded/com.st.mdvu.pkg/Payload/mdvu.app"
+codesign --verify --deep --strict "$payload"
+test "$(plutil -extract CFBundleShortVersionString raw "$payload/Contents/Info.plist")" = "$version"
+test "$(plutil -extract CFBundleVersion raw "$payload/Contents/Info.plist")" = "$build"
+diff -qr "$app" "$payload"
+mv "$pkg" "$out/"
+echo "Verified installer: $out/$(basename "$pkg")"

@@ -111,7 +111,7 @@ enum AppMenu {
         let appMenu = NSMenu(); app.submenu = appMenu
         let about = appMenu.addItem(withTitle: "About mdvu", action: #selector(AppDelegate.showAboutPanel(_:)), keyEquivalent: "")
         about.target = target
-        if Bundle.main.object(forInfoDictionaryKey: "MDVuStoreBuild") as? Bool == true {
+        if AppBundle.isStoreBuild {
             let privacy = appMenu.addItem(withTitle: "Privacy Policy…", action: #selector(AppDelegate.showPrivacyPolicy(_:)), keyEquivalent: "")
             privacy.target = target
         }

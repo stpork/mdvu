@@ -1198,6 +1198,33 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         openDocument(currentURL, preserveScroll: true)
     }
 
+    private func openLinkedDocument(_ url: URL) {
+        guard let folder = MarkdownLinkRouting.folderToRequest(for: url, storeBuild: AppBundle.isStoreBuild) else {
+            openDocument(url)
+            return
+        }
+        guard let window, window.attachedSheet == nil else { return }
+        let navigation = loadState.navigation
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = false
+        panel.directoryURL = folder
+        panel.message = "Select the folder containing \(url.lastPathComponent) to open the linked document."
+        panel.prompt = "Allow Read Access"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, !self.isTornDown, self.loadState.navigation == navigation else { return }
+            guard FileManager.default.isReadableFile(atPath: url.standardizedFileURL.path) else {
+                let alert = NSAlert()
+                alert.messageText = "The linked document is still unavailable."
+                alert.informativeText = "Use File → Open to select the file or its enclosing folder."
+                alert.beginSheetModal(for: window)
+                return
+            }
+            self.openDocument(url)
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if navigationAction.targetFrame?.isMainFrame == false, url.absoluteString == "about:srcdoc" {
@@ -1213,7 +1240,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             scrollToFragment(fragment, updateHistory: true); decisionHandler(.cancel); return
         }
         if url.isFileURL, MarkdownDocument.isSupported(url: url) {
-            openDocument(url); decisionHandler(.cancel)
+            decisionHandler(.cancel)
+            openLinkedDocument(url)
             return
         }
         if url.scheme == "file" { NSWorkspace.shared.open(url); decisionHandler(.cancel); return }
