@@ -94,7 +94,7 @@ def publish(directory, version, commit, repository, changelog):
         subprocess.run(gh + ["edit", tag, "--notes-file", str(notes_path)] + repo_args, check=True)
     files = [directory / (a["name"] + suffix) for a in assets for suffix in ("", ".sha256")]
     files += prepare_latest_aliases(directory, version)
-    files += [manifest] + [directory / name for name in ("mdvu.rb", "mdvu.json", "stpork.mdvu.yaml")
+    files += [manifest] + [directory / name for name in ("mdvu.rb", "mdvu.json", "com.st.mdvu.yaml")
                            if (directory / name).is_file()]
     subprocess.run(gh + ["upload", tag, "--clobber", *map(str, files)] + repo_args, check=True)
     remote = json.loads(subprocess.check_output(gh + ["view", tag, "--json", "assets"] + repo_args, text=True))

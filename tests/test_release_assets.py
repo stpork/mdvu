@@ -24,6 +24,7 @@ class VersionTests(unittest.TestCase):
     def assert_versions(self, root, expected):
         self.assertEqual((root / "version.txt").read_text().strip(), expected)
         info = plistlib.loads((root / "packaging/macos/Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleIdentifier"], "com.st.mdvu")
         self.assertEqual(info["CFBundleShortVersionString"], expected)
         for name in ("core", "windows"):
             manifest = tomllib.loads((root / "src" / name / "Cargo.toml").read_text())
@@ -33,7 +34,8 @@ class VersionTests(unittest.TestCase):
             self.assertEqual(next(p["version"] for p in lock["package"] if p["name"] == name), expected)
 
     def test_windows_singleton_and_portable_manifest(self):
-        manifest = (ROOT / 'packaging/winget/stpork.mdvu.yaml.template').read_text()
+        manifest = (ROOT / 'packaging/winget/com.st.mdvu.yaml.template').read_text()
+        self.assertIn('PackageIdentifier: com.st.mdvu\n', manifest)
         self.assertIn('ManifestType: singleton', manifest)
         self.assertEqual(manifest.count('InstallerUrl:'), 1)
         self.assertIn('VERSION_PLACEHOLDER-windows-x86_64.msi', manifest)

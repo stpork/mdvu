@@ -13,8 +13,8 @@ cask "mdvu" do
   binary "#{appdir}/mdvu.app/Contents/MacOS/mdvu", target: "mdvu"
 
   zap trash: [
-    "~/Library/Caches/com.mdvu.viewer",
-    "~/Library/Preferences/com.mdvu.viewer.plist",
-    "~/Library/Saved Application State/com.mdvu.viewer.savedState",
+    "~/Library/Caches/com.st.mdvu",
+    "~/Library/Preferences/com.st.mdvu.plist",
+    "~/Library/Saved Application State/com.st.mdvu.savedState",
   ]
 end

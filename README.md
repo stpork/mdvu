@@ -167,15 +167,9 @@ cargo build --release -p mdvu-windows --bin mdvu
 
 #### If macOS blocks MDVu
 
-MDVu builds use ad-hoc signing and are distributed without Apple notarization. Download the installer from [GitHub Releases](https://github.com/stpork/mdvu/releases/latest) and compare its SHA-256 with the published `.sha256` file. After the first attempt to open MDVu, choose **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
+The release workflow signs the app and DMG with Developer ID and requires Apple notarization. Homebrew installs the same notarized universal app from the ZIP. Releases through 0.6.1 predate this workflow.
 
-To remove the quarantine attribute from this verified copy, paste the following command into Terminal and open MDVu again. For a home-folder installation, use `"$HOME/Applications/mdvu.app"` as the path.
-
-```sh
-xattr -dr com.apple.quarantine /Applications/mdvu.app
-```
-
-If macOS reports malware or a damaged app after verification, discard that copy and download the installer again.
+If macOS blocks a download, leave Gatekeeper enabled. Check the version and the published SHA-256 on [GitHub Releases](https://github.com/stpork/mdvu/releases/latest). Discard a damaged copy or a file with a mismatched checksum. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
 
 ---
 

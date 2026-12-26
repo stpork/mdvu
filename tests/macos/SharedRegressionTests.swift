@@ -5,6 +5,31 @@ import WebKit
 @testable import mdvu
 
 struct SharedRegressionTests {
+    @Test func importsPreviousViewerLayoutOnlyOnce() throws {
+        let previous = UUID().uuidString
+        let current = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: current))
+        defer {
+            defaults.removePersistentDomain(forName: current)
+            defaults.removePersistentDomain(forName: previous)
+        }
+        let frame = "NSWindow Frame mdvu.mainWindow.unzoomed"
+        defaults.setPersistentDomain(["layout.fullWidth": true, "layout.sidebarVisible": true,
+                                      "layout.fileNavigatorVisible": false, "other": true,
+                                      frame: "20 40 800 600 0 0 1440 900 "], forName: previous)
+        defaults.set(false, forKey: "layout.fullWidth")
+        AppBundle.importLayoutPreferences(defaults, from: previous)
+        #expect(!defaults.bool(forKey: "layout.fullWidth"))
+        #expect(defaults.bool(forKey: "layout.sidebarVisible"))
+        #expect(defaults.object(forKey: "layout.fileNavigatorVisible") as? Bool == false)
+        #expect(defaults.string(forKey: frame) == "20 40 800 600 0 0 1440 900 ")
+        #expect(defaults.object(forKey: "other") == nil)
+        defaults.removeObject(forKey: "layout.sidebarVisible")
+        AppBundle.importLayoutPreferences(defaults, from: previous)
+        #expect(defaults.object(forKey: "layout.sidebarVisible") == nil)
+        #expect(defaults.persistentDomain(forName: previous)?["layout.fullWidth"] as? Bool == true)
+    }
+
     @Test func crlfFrontmatterAndTruncatedHeader() {
         for nl in ["\n", "\r\n"] {
             let source = "---\(nl)dialect: obsidian\(nl)---\(nl)[[Target]]"

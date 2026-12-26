@@ -66,6 +66,9 @@ universal: prepare
 	"$(PROJECT_ROOT)/scripts/build-universal.sh"
 archive: universal
 	"$(PROJECT_ROOT)/scripts/package-release.sh"
+.PHONY: signed-archive
+signed-archive: archive
+	"$(PROJECT_ROOT)/scripts/sign-macos.sh"
 publish:
 	"$(PROJECT_ROOT)/scripts/publish-release.sh" $(if $(filter 1,$(YES)),-y,)
 install: app

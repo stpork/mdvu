@@ -143,11 +143,11 @@ if (Test-Path "packaging/scoop/mdvu.json.template") {
     }
 }
 
-if (Test-Path "packaging/winget/stpork.mdvu.yaml.template") {
-    $WingetContent = (Get-Content "packaging/winget/stpork.mdvu.yaml.template" -Raw) `
+if (Test-Path "packaging/winget/com.st.mdvu.yaml.template") {
+    $WingetContent = (Get-Content "packaging/winget/com.st.mdvu.yaml.template" -Raw) `
         -replace "VERSION_PLACEHOLDER", $Version `
         -replace "MSI_SHA256_PLACEHOLDER", $MsiHash.ToUpperInvariant()
-    $Manifest = "dist/stpork.mdvu.yaml"
+    $Manifest = "dist/com.st.mdvu.yaml"
     Set-Content -Path $Manifest -Value $WingetContent -Encoding utf8
     $Generated = [IO.File]::ReadAllText((Resolve-Path $Manifest)).Replace("`r", "")
     if ($Generated.Contains('_PLACEHOLDER') -or -not $Generated.Contains("PackageVersion: $Version`n")) {
@@ -185,5 +185,5 @@ Write-Host "==> Windows Release Build Complete (v$Version)!" -ForegroundColor Gr
 Write-Host "    ZIP Archive : $ZipPath ($ZipHash)"
 Write-Host "    MSI Package : $MsiPath ($MsiHash)"
 Write-Host "    Scoop       : dist/mdvu.json"
-Write-Host "    WinGet      : dist/stpork.mdvu.yaml"
+Write-Host "    WinGet      : dist/com.st.mdvu.yaml"
 Write-Host "    Chocolatey  : dist/chocolatey/mdvu.nuspec"

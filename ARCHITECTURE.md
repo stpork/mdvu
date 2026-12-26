@@ -153,7 +153,8 @@ mdvu document.md --toc
 * **Makefile Targets**:
   * `make app`: Builds native macOS `.app` bundle.
   * `make universal`: Builds dual-architecture `arm64` + `x86_64` bundle.
-  * `make archive`: Creates signed ZIP archives and DMG installer with SHA-256 sidecars.
+  * `make archive` creates test ZIPs and a DMG with SHA-256 sidecars.
+  * `make signed-archive` signs every library and app with Developer ID, submits the apps and disk image to Apple, staples the tickets and verifies Gatekeeper. The final archives, checksums and Homebrew cask go in `dist/signed/`. Use the certificate fingerprint in `MACOS_SIGN_IDENTITY` and a Keychain profile in `NOTARY_PROFILE` (defaults to `mdvu-notary`). For a pending submission, run `scripts/sign-macos.sh --resume`.
   * `make test`: Runs the native Swift regression suite against the shared Rust library.
 * **Unified Script**:
   * `./build.sh app` / `./build.sh universal` / `./build.sh archive` / `./build.sh test`
@@ -174,7 +175,7 @@ mdvu document.md --toc
 
   The disposable Windows CI VM temporarily permits unmanaged MSI installations for the standard-user test and restores its original `DisableMSI` policy afterward. This is test-host setup; the application and installer do not change machine policy. Failed installer reports are saved even when cleanup also fails.
 
-* **Release publication**: A version tag must match `version.txt`. After all three CI jobs pass, a dedicated job downloads that run's macOS and Windows artifacts. `scripts/release-assets.py` requires six packages and valid SHA-256 sidecars, uploads them to a draft, verifies the remote asset set and only then publishes it. Public releases are immutable; the manifest identifies the tested source commit. `scripts/publish-release.sh` orchestrates tagging from clean, green `develop`, Homebrew and the website refresh.
+* A release tag must match `version.txt` and point to a commit on `main`. After all three build jobs pass, the signing job runs in the `macos-release` environment on `stpork/mdvu`. Publication takes only the notarized macOS artifact and the tested Windows artifact. `scripts/release-assets.py` verifies all six packages and their SHA-256 sidecars before publishing the draft. The manifest identifies the tested commit. `scripts/publish-release.sh` handles tagging from green `develop`, Homebrew and the website refresh.
 
 ### Publishing a release
 

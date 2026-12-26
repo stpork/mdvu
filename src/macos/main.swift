@@ -111,6 +111,9 @@ if options.isHeadless {
     }
 }
 
+if AppBundle.main.bundleIdentifier == "com.st.mdvu" && options.snapshotPath == nil && !UIAudit.reportOnly {
+    AppBundle.importLayoutPreferences()
+}
 let app = NSApplication.shared
 WebKitPrewarmer.prewarm()
 let delegate = AppDelegate(options: options)
