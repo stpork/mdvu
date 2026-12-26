@@ -144,7 +144,7 @@ The WinGet singleton manifest describes the MSI. The Scoop manifest points to th
 
 # Or using the root PowerShell / CMD drivers:
 .\build.ps1
-build.cmd
+.\build.cmd
 
 # Or using Cargo directly:
 cargo build --release -p mdvu-windows --bin mdvu
@@ -180,6 +180,8 @@ If macOS reports malware or a damaged app after verification, discard that copy 
 ---
 
 ### 5. Build & Install From Source
+
+For a fresh checkout, see the [development guide](AGENTS.md) for the source map, platform-specific tests and pull request workflow.
 
 Requirements: macOS 13.0+, Swift 6 / Xcode Command Line Tools (`xcode-select --install`), and the stable Rust toolchain with Cargo. Universal builds also require the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets. Windows builds require Rust, the MSVC C++ build tools and the Windows SDK. The MSI packaging script downloads WiX 7.0.1 once and verifies its installer before each extraction.
 
@@ -259,7 +261,7 @@ cat document.md | mdvu - -o rendered.html
 # Extract Table of Contents as JSON structure
 mdvu README.md --toc
 
-# Headless snapshot generation (render Markdown to PNG without opening a window, macOS)
+# Capture the rendered window on an unlocked macOS desktop
 mdvu --snapshot output.png README.md
 ```
 

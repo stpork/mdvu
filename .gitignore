@@ -1,4 +1,7 @@
 .DS_Store
+/.codex/
+/.venv/
+/scripts/runtime-assets/node_modules/
 .build/
 .swiftpm/
 dist/

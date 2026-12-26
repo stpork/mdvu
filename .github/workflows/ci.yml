@@ -353,7 +353,6 @@ jobs:
           rustc -Vv
           npx --yes --package=node@26.15.1 --package=npm@12.2.3 -c 'test "$(node --version)" = v26.15.1 && npm --version && python3 scripts/update-renderer-assets.py'
           git diff --exit-code -- assets/*.br scripts/runtime-assets/manifest.json
-          node --test tests/ui/*.test.cjs
       - name: Check Rust formatting and lints
         run: |
           cargo fmt --all -- --check
@@ -365,7 +364,7 @@ jobs:
           if [ "$(rustc +stable --version)" != "$(rustc --version)" ]; then
             cargo +stable test --locked -p mdvu-core
           fi
-      - name: Verify release packages and embedded renderer integrity
+      - name: Verify release packages, UI scripts and embedded renderer integrity
         run: python3 -m unittest discover -s tests -p 'test_*.py'
 
   release:

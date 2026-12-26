@@ -141,8 +141,7 @@ cargo test --locked -p mdvu-core
 cargo test --locked -p mdvu-core prune_ten_thousand -- --ignored
 python3 scripts/generate-reader-policy.py --check
 python3 -m unittest discover -s tests -p 'test_*.py'
-node --test tests/ui/*.test.cjs
-make test
+make test SWIFT_TEST_ARGS=--no-parallel
 make universal
 python3 scripts/test-cli.py dist/mdvu.app/Contents/MacOS/mdvu
 python3 scripts/test-macos-system.py --timer-only

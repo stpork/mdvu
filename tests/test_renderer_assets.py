@@ -9,14 +9,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class RendererAssetsTests(unittest.TestCase):
-    def test_svg_diagnostics_and_shared_dot_adapter(self):
-        result = subprocess.run(['node', '--test', 'tests/ui/diagram-output.test.cjs',
-                                 'tests/ui/plantuml-adapter.test.mjs',
-                                 'tests/ui/windows-find.test.cjs',
-                                 'tests/ui/windows-history.test.cjs',
-                                 'tests/ui/windows-links.test.cjs'], cwd=ROOT,
-                                capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    def test_reader_and_renderer_scripts(self):
+        # Expand both module formats here so the same command works on Windows.
+        suites = sorted(path for path in (ROOT / 'tests/ui').glob('*.test.*js')
+                        if path.suffix in {'.js', '.cjs', '.mjs'})
+        self.assertTrue(suites, 'No UI test suites found')
+        subprocess.run(['node', '--test', *suites], cwd=ROOT, check=True, timeout=60)
 
     def test_compressed_assets_match_locked_manifest(self):
         manifest = json.loads((ROOT / 'scripts/runtime-assets/manifest.json').read_text())

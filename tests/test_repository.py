@@ -28,7 +28,8 @@ class RepositoryTests(unittest.TestCase):
 
     def test_no_local_artifacts_are_tracked(self):
         tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
-        excluded = (".build/", ".swiftpm/", "target/", "dist/", "test-results/",
+        excluded = (".codex/", ".venv/", "scripts/runtime-assets/node_modules/",
+                    ".build/", ".swiftpm/", "target/", "dist/", "test-results/",
                     "tests/benchmarks/", "competitors/", "apps/", "results/")
         binaries = {".exe", ".dll", ".msi", ".dmg", ".zip", ".7z", ".pdb", ".profraw", ".profdata"}
         unexpected = [p for p in tracked if p and (p.startswith(excluded)

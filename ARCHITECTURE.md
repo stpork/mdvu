@@ -213,6 +213,8 @@ Reader Find uses Unicode 18.0.0 simple case-folding classes (statuses `C` and `S
 
 ### Source checkout and generated data
 
+Start with the [development guide](AGENTS.md) for the commands to run after cloning.
+
 The repository has one source root and one test root:
 
 ```text
@@ -234,9 +236,10 @@ Only application/build sources, locked runtimes, regression tests, fixtures, app
 Rust sources use `cargo fmt` and pass Clippy with warnings denied, including the Windows-specific configuration. Shared reader behavior lives in `assets/`; host code owns platform integration. `make clean` removes Swift and Rust build products and `dist/`, while retaining local evidence.
 
 `packaging/assets/` contains the README screenshot and source icons; `packaging/macos/` and `packaging/windows/` contain platform metadata and generated branding. To regenerate the Windows installer images, install Pillow and run `python3 scripts/generate-wix-bitmaps.py`. `--output <directory>` previews the two RGB bitmaps elsewhere. The same optional image library is used by the visual reference comparison; no image-processing library ships with the app.
+
 ### Native and repository verification
 
-Regression and release tools require Python 3.11+. Visual reference checks and installer branding also require Pillow. Application builds and standard repository checks do not need Pillow. A checkout can live anywhere, including `C:\Sources\mdvu`; no nested checkout is required.
+Repository checks require Python 3.11+ and Node.js. The Python suite discovers the JavaScript tests under `tests/ui/` and runs both CommonJS and ES modules. Visual reference checks and installer branding also require Pillow. A single checkout contains everything needed to run the application tests.
 
 Run `python3 -m unittest discover -s tests -p 'test_*.py'` for repository, release, installer-authoring and runtime-integrity checks. Run `make check` and `make coverage` on macOS. `./build.sh check` also runs the visual reference checks (Pillow and an active desktop required). After `make app`, `python3 scripts/test-macos-system.py` opens every fixture in the native UI. On Windows, run `cargo test --workspace`, `./scripts/build-windows.ps1`, then `./scripts/test-windows-system.ps1` from an interactive user session. The UI runners save checks, timing, process samples and screenshots for every Markdown fixture, including nested runtime cases. For a clean Windows test machine, run `./scripts/test-windows-installer.ps1 -Msi <path>` from an elevated interactive PowerShell. It tests the full MSI UI in both scopes, using a disposable standard Windows account and a verified non-elevated token for the user installation; checks Finish, shortcut targets/launch, associations and installed rendering; then uninstalls each test installation. It refuses to overwrite an existing installation and removes the temporary account, profile and staged test files afterward. Logs stay under `test-results/installer-windows/`. The system runner's `-Msi <path> -Install` option only performs a silent machine installation and is not the two-scope regression test. `./scripts/coverage-windows.ps1` includes native unit tests and an instrumented GUI session; its timings are separate from release performance measurements.
 
