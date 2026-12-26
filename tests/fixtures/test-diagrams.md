@@ -772,7 +772,7 @@ package "Viewer" {
   [Diagram Router] as Router
 }
 component "Mermaid 13.0.0" as Mermaid
-component "PlantUML 1.2026.7" as PUML
+component "PlantUML 1.2026.10" as PUML
 Loader --> Parser
 Parser --> Nav
 Parser --> Router
@@ -976,9 +976,9 @@ Project starts the 2026-09-01
 *** Tables
 *** Unicode
 ** Mermaid
-*** 11.17.2
+*** 13.0.0
 ** PlantUML
-*** 1.2026.7
+*** 1.2026.10
 ** Languages
 *** Русский
 *** 中文
@@ -1340,4 +1340,51 @@ graph routes {
   Helsinki -- Tampere
   Turku -- Tampere
 }
+```
+
+## D116 — Mermaid / nested JSON
+
+```mermaid
+json
+{
+  "document": "README.md",
+  "engines": ["Mermaid", "PlantUML"],
+  "options": {"offline": true}
+}
+```
+
+## D117 — Mermaid / YAML configuration
+
+```mermaid
+yaml
+reader:
+  name: MDVu
+  offline: true
+  layouts:
+    - layered
+    - elk
+```
+
+## D118 — Mermaid / C4 context with c4-beta
+
+```mermaid
+c4-beta context
+  direction LR
+  legend off
+  person writer "Writer"
+  softwareSystem mdvu "MDVu" "Reads Markdown"
+  writer --> mdvu : "Opens a file"
+```
+
+## D119 — Mermaid / embedded sequence diagram
+
+```mermaid
+flowchart LR
+  F[File] --> convert
+  mermaid convert["Diagram rendering"] {
+    sequenceDiagram
+      Reader->>Worker: Source
+      Worker-->>Reader: SVG
+  }
+  convert --> View[Preview]
 ```

@@ -118,7 +118,11 @@
       "D112",
       "D113",
       "D114",
-      "D115"
+      "D115",
+      "D116",
+      "D117",
+      "D118",
+      "D119"
     ],
     "labels": {
       "D028": [
@@ -132,10 +136,18 @@
         "DocumentPublished",
         "Viewer"
       ],
+      "D044": [
+        "Mermaid 13.0.0",
+        "PlantUML 1.2026.10"
+      ],
       "D051": [
         "host",
         "scheme",
         "path"
+      ],
+      "D059": [
+        "13.0.0",
+        "1.2026.10"
       ],
       "D077": [
         "term",
@@ -149,6 +161,35 @@
       "D091": [
         "Source Port",
         "Destination Port"
+      ],
+      "D113": [
+        "13.0.0"
+      ],
+      "D116": [
+        "README.md",
+        "Mermaid",
+        "PlantUML",
+        "offline"
+      ],
+      "D117": [
+        "reader",
+        "MDVu",
+        "layouts",
+        "layered",
+        "elk"
+      ],
+      "D118": [
+        "Writer",
+        "MDVu",
+        "Opens a file"
+      ],
+      "D119": [
+        "Diagram rendering",
+        "Reader",
+        "Worker",
+        "Source",
+        "SVG",
+        "Preview"
       ]
     }
   },

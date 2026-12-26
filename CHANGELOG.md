@@ -6,13 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
+### Added
+
+- Open Mermaid JSON, YAML and `c4-beta` diagrams and embed a sequence diagram in a flowchart. The shared diagram catalogue now covers 84 examples.
+
 ### Fixed
+
+- Keep the current reading position when retrying a document, isolate pending updates across file switches and preserve links, headings and editorial markup around math and folded content.
+- Check snapshot destinations before opening a macOS window and avoid unnecessary layout work during search.
 
 - Keep PlantUML regex captions and packet offsets inside the SVG, allow room for Salt and Gantt labels, and improve dark-mode contrast for named regex groups in the reader and HTML exports.
 
 ### Changed
 
-- Upgrade the offline renderer to Mermaid 13.0.0 with built-in ZenUML, JSON diagrams and explicit ELK layout registration. The compressed Mermaid bundle is 25% smaller.
+- Sign macOS releases with Developer ID and notarize the app and disk image with Apple. The new bundle identifier is `com.st.mdvu`. Existing preferences migrate on first launch.
+
+- Upgrade the offline renderer to Mermaid 13.0.0 with built-in ZenUML and explicit ELK layout registration. The compressed Mermaid bundle is 25% smaller.
 - Update KaTeX to 0.19.2, the Windows file watcher to notify 9.0.1 and the locked Rust dependencies.
 
 ## [0.6.1] - 2026-12-14
