@@ -3,11 +3,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const shell = fs.readFileSync('src/windows/src/gui_shell.rs', 'utf8');
+const shell = fs.readFileSync('src/windows/src/shell.js', 'utf8');
 const start = shell.indexOf("  const findInput = document.getElementById('mdvu-find-input');\n  const findCount");
 const end = shell.indexOf('  // Keyboard shortcut listener in webview', start);
 assert.ok(start >= 0 && end > start);
-const source = shell.slice(start, end).replace(/\{\{/g, '{').replace(/\}\}/g, '}');
+const source = shell.slice(start, end);
 
 function setup() {
   const handlers = {}, timers = new Map(), calls = [];

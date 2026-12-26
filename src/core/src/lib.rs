@@ -107,36 +107,63 @@ pub fn render_markdown_full_options(
     embed_diagram_engines: bool,
     enable_diagrams: bool,
 ) -> (String, RenderedDocument) {
-    let (rendered, _effective_dialect) =
-        render_markdown_body(source, dialect, is_dialect_explicit, theme, enable_diagrams);
-
-    let title = title_override
-        .map(|s| s.to_string())
-        .or_else(|| rendered.title.clone())
-        .unwrap_or_else(|| "MDVu Document".to_string());
-
-    let (embed_katex, embed_mermaid, embed_plantuml) = if embed_diagram_engines {
-        (
-            rendered.has_math,
-            rendered.has_mermaid,
-            rendered.has_plantuml,
-        )
-    } else {
-        (false, false, false)
-    };
-
-    let html = make_html_selective(
-        &rendered.body,
-        &title,
+    let options = RenderOptions {
+        title_override,
+        dialect,
+        is_dialect_explicit,
         theme,
         full_width,
         base_url,
-        embed_katex,
-        embed_mermaid,
-        embed_plantuml,
-    );
-
+        embed_diagram_engines,
+        enable_diagrams,
+    };
+    let (rendered, _) = options.parse(source);
+    let html = options
+        .page(&rendered)
+        .unwrap_or_else(|error| format!("<p>{}</p>", escape_html(error)));
     (html, rendered)
+}
+
+/// Named options shared by both hosts. Older positional APIs remain available.
+pub struct RenderOptions<'a> {
+    pub title_override: Option<&'a str>,
+    pub dialect: MarkdownDialect,
+    pub is_dialect_explicit: bool,
+    pub theme: &'a str,
+    pub full_width: bool,
+    pub base_url: Option<&'a str>,
+    pub embed_diagram_engines: bool,
+    pub enable_diagrams: bool,
+}
+
+impl RenderOptions<'_> {
+    fn parse(&self, source: &str) -> (RenderedDocument, MarkdownDialect) {
+        render_markdown_body(
+            source,
+            self.dialect,
+            self.is_dialect_explicit,
+            self.theme,
+            self.enable_diagrams,
+        )
+    }
+    fn page(&self, doc: &RenderedDocument) -> Result<String, &'static str> {
+        template::PageOptions {
+            title: self
+                .title_override
+                .or(doc.title.as_deref())
+                .unwrap_or("MDVu Document"),
+            theme: self.theme,
+            full_width: self.full_width,
+            base_url: self.base_url,
+            embed_katex: self.embed_diagram_engines && doc.has_math,
+            embed_mermaid: self.embed_diagram_engines && doc.has_mermaid,
+            embed_plantuml: self.embed_diagram_engines && doc.has_plantuml,
+        }
+        .build(&doc.body)
+    }
+    pub fn export(&self, source: &str) -> Result<String, &'static str> {
+        self.page(&self.parse(source).0)
+    }
 }
 
 #[cfg(test)]
@@ -148,7 +175,7 @@ mod tests {
         let md = "> [!NOTE] Custom Note\n> Callout content\n\n[[Target Note|Custom Label]]";
         let pipeline = MarkdownPipeline::new(MarkdownDialect::Obsidian, true);
         let (preprocessed, _) = pipeline.preprocess(md);
-        assert!(preprocessed.contains("MDVU-CALLOUT-NOTE"));
+        assert!(preprocessed.contains("> [!NOTE] Custom Note"));
         assert!(preprocessed.contains("[Custom Label](<Target%20Note.md>)"));
 
         let parser = MarkdownParser::new("light");

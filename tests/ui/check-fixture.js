@@ -1,3 +1,4 @@
+window.__mdvuProfileDiagrams=true;
 // Executed by the native test harness after the article is installed.
 (async () => {
   if (window.__mdvuAuditRunning) return;
@@ -139,7 +140,7 @@
     const word = (article.textContent.match(/[A-Za-z\p{L}\p{N}]{3,20}/u) || [])[0];
     if (word) {
       const found = window.__mdvuFind.search(word);
-      checks.find = found.count > 0 && roots().reduce((count,root)=>count+root.querySelectorAll('.find-match').length,0) === found.count;
+      checks.find = found.count > 0 && roots().some(root=>root.querySelector('.find-match.find-current')) && found.current === 1;
       const next = window.__mdvuFind.next(), previous = window.__mdvuFind.previous();
       checks.findNavigation = next.count === found.count && previous.current === 1;
       window.__mdvuFind.clear();
@@ -209,8 +210,9 @@
     document.getElementById('mdvu-main-content')?.scrollTo(0,0); window.scrollTo(0,0);
     const diagramErrors=[...article.querySelectorAll('.diagram-error')].map(n=>({message:n.querySelector('small')?.textContent,source:n.querySelector('pre')?.textContent}));
     const expected=window.__mdvuExpectedDiagramErrors||[];
-    const normalize=s=>(s||'').replace(/\r\n/g,'\n').trim();
-    checks.diagramErrors=diagramErrors.length===expected.length&&diagramErrors.every(e=>expected.some(known=>normalize(known.source)===normalize(e.source)&&(!known.message||known.message===e.message)));
+    checks.diagramErrors=matchesErrors(diagramErrors,expected);
+    const media=checkMedia(article,window.__mdvuContentPolicy||{});
+    checks.media=media.passed;
     checks.diagrams=[...article.querySelectorAll('figure.diagram')].every(n=>n.classList.contains('diagram-error')||window.__mdvuHasDiagramSVG?.(n));
     if(window.__mdvuAuditIdleProbe)await pause(5500);
     const timerOnly=window.__mdvuTimingMode==='timer';

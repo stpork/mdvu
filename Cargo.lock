@@ -1330,6 +1330,7 @@ dependencies = [
  "dunce",
  "mdvu-core",
  "notify",
+ "percent-encoding",
  "rfd",
  "same-file",
  "serde",

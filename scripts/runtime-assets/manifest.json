@@ -25,14 +25,14 @@
   },
   "assets": {
     "mermaid": {
-      "sourceBytes": 4172484,
-      "compressedBytes": 1094914,
-      "sha256": "ca1a2607cb4f3dc5290e829daa2707d50ab3da24d8e115b70256c95dbf05f12c"
+      "sourceBytes": 4173753,
+      "compressedBytes": 1094995,
+      "sha256": "57dd97fe74ea30c42cf81c0645710fc18a424b8df33f6170db9b9d6c66d62406"
     },
     "plantuml": {
-      "sourceBytes": 5165769,
-      "compressedBytes": 1239942,
-      "sha256": "48916bc7ce78dfe4ebfe5a4f718c873a8d4adb45ebb39046102be3e457979183"
+      "sourceBytes": 5165798,
+      "compressedBytes": 1240642,
+      "sha256": "603900804307db58078cd48ba0bf15e79ee2b614a1b0f4278ed48301d2e8cd35"
     },
     "katex": {
       "sourceBytes": 273210,

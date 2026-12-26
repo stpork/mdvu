@@ -1,4 +1,4 @@
-use crate::assets::{get_katex_js, get_mermaid_js, get_plantuml_js, APP_JS, MARKDOWN_CSS};
+use crate::assets::{get_katex_js, get_mermaid_source, get_plantuml_js, APP_JS, MARKDOWN_CSS};
 use crate::parser::escape_html;
 
 #[allow(clippy::too_many_arguments)] // Preserve the public rendering API.
@@ -12,65 +12,99 @@ pub fn make_html_selective(
     embed_mermaid: bool,
     embed_plantuml: bool,
 ) -> String {
-    let mut random = [0u8; 16];
-    getrandom::fill(&mut random).expect("OS randomness is required for document isolation");
-    let nonce: String = random.iter().map(|b| format!("{b:02x}")).collect();
-    let base_tag = match base_url {
-        Some(url) => format!("<base href=\"{}\">", escape_html(url)),
-        None => String::new(),
-    };
-
-    let full_width_class = if full_width { "full-width" } else { "" };
-    let theme_val = if theme.is_empty() { "system" } else { theme };
-
-    let mut extra_scripts = String::new();
-    if embed_katex {
-        if let Ok(katex) = get_katex_js() {
-            extra_scripts.push_str(&format!("<script nonce=\"{nonce}\">"));
-            extra_scripts.push_str(katex);
-            extra_scripts.push_str("</script>\n");
-        }
+    PageOptions {
+        title,
+        theme,
+        full_width,
+        base_url,
+        embed_katex,
+        embed_mermaid,
+        embed_plantuml,
     }
-    if embed_mermaid {
-        if let Ok(mermaid) = get_mermaid_js() {
-            extra_scripts.push_str(&format!("<script nonce=\"{nonce}\">"));
-            extra_scripts.push_str(mermaid);
-            extra_scripts.push_str("</script>\n");
-        }
-    }
-    if embed_plantuml {
-        if let Ok(plantuml) = get_plantuml_js() {
-            extra_scripts.push_str(&format!("<script nonce=\"{nonce}\">"));
-            extra_scripts.push_str(plantuml);
-            extra_scripts.push_str("</script>\n");
-        }
-    }
+    .build(body)
+    .unwrap_or_else(|error| format!("<p>{}</p>", escape_html(error)))
+}
 
-    format!(
-        r#"<!doctype html>
+pub(crate) struct PageOptions<'a> {
+    pub title: &'a str,
+    pub theme: &'a str,
+    pub full_width: bool,
+    pub base_url: Option<&'a str>,
+    pub embed_katex: bool,
+    pub embed_mermaid: bool,
+    pub embed_plantuml: bool,
+}
+
+impl PageOptions<'_> {
+    pub fn build(self, body: &str) -> Result<String, &'static str> {
+        use std::fmt::Write;
+        let Self {
+            title,
+            theme,
+            full_width,
+            base_url,
+            embed_katex,
+            embed_mermaid,
+            embed_plantuml,
+        } = self;
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).expect("OS randomness is required for document isolation");
+        let nonce: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        let base_tag = match base_url {
+            Some(url) => format!("<base href=\"{}\">", escape_html(url)),
+            None => String::new(),
+        };
+
+        let full_width_class = if full_width { "full-width" } else { "" };
+        let theme_val = if theme.is_empty() { "system" } else { theme };
+
+        let katex = embed_katex.then(get_katex_js).transpose()?;
+        let mermaid = embed_mermaid.then(get_mermaid_source).transpose()?;
+        let plantuml = embed_plantuml.then(get_plantuml_js).transpose()?;
+        let policy =
+            include_str!("../../../assets/document-policy.html").replace("__NONCE__", &nonce);
+        let mut out = String::with_capacity(
+            body.len()
+                + APP_JS.len()
+                + MARKDOWN_CSS.len()
+                + 2048
+                + katex.map_or(0, str::len)
+                + mermaid.map_or(0, |s| s.len() + s.len() / 8)
+                + plantuml.map_or(0, str::len),
+        );
+        let _ = write!(
+            out,
+            r#"<!doctype html>
 <html class="{full_width_class}" data-theme="{escaped_theme}">
 <head>
     <meta charset="utf-8">
-    <meta name="mdvu-script-nonce" content="{nonce}">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{nonce}' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'unsafe-inline' data: file:; img-src file: data: blob: https: http:; font-src file: data:; worker-src blob:; connect-src 'none'; frame-src about:; object-src 'none'; form-action 'none'">
+    {policy}
     {base_tag}
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>{escaped_title}</title>
     <style>{MARKDOWN_CSS}</style>
-    <style>
-        @media(max-width:900px){{article{{padding-left:30px;padding-right:30px}}}}
-        @media(max-width:700px){{article{{padding-left:22px;padding-right:22px}}}}
-    </style>
     <script nonce="{nonce}">{APP_JS}</script>
 </head>
 <body>
     <article>{body}</article>
-    {extra_scripts}
-</body>
-</html>"#,
-        escaped_title = escape_html(title),
-        escaped_theme = escape_html(theme_val),
-    )
+    "#,
+            escaped_title = escape_html(title),
+            escaped_theme = escape_html(theme_val),
+        );
+        for (source, loader) in [(katex, false), (mermaid, true), (plantuml, false)] {
+            if let Some(script) = source {
+                let _ = write!(out, r#"<script nonce="{nonce}">"#);
+                if loader {
+                    crate::assets::append_mermaid_loader(&mut out, script)
+                } else {
+                    out.push_str(script)
+                }
+                out.push_str("</script>\n");
+            }
+        }
+        out.push_str("\n</body>\n</html>");
+        Ok(out)
+    }
 }
 
 pub fn make_html(

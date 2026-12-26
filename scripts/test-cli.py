@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import signal
 import subprocess
 import sys
@@ -18,6 +19,41 @@ class NativeCLI(unittest.TestCase):
         self.root = pathlib.Path(self.temp.name)
     def tearDown(self):
         self.temp.cleanup()
+    def test_audit_regressions(self):
+        replay = runpy.run_path(str(pathlib.Path(__file__).resolve().parents[1] / 'docs/audits/2026-12-26/reproduce.py'))
+        expected = {
+            'B01': ['first paragraph', '[!NOTE] header'], 'B01-marker': ['<strong>MDVU-CALLOUT-TIP</strong>'],
+            'B02': ['<h1>Next</h1>', '<strong>bold</strong>'], 'B02-math': ['<h1>Next</h1>', '<strong>bold</strong>'],
+            'B03': ['href="https://example.org/~me~/index"'], 'B03-auto': ['href="https://example.com/~alice~/index.html"'],
+            'B04': ['<pre>\n!!! note\n    keep\n</pre>'], 'B05': ['Other.md#My%20Header', '#my-header'],
+            'B06': ['Use <code>abc</code> here</div>', '<p>body</p>'], 'B07': ['[!TIP] Second'],
+            'B08': ['class="math-inline">a&lt;b&gt;c</span>'], 'B09': ['href="Other.markdown"', 'href="Other.mdown"'],
+            'B10': ['href="file.pdf#page=2"', 'href="audio.mp3"', 'src="image.png"'],
+            'B11': ['[[Page]] {++literal++} ^keep^ ~keep~'], 'B12': ['Document metadata', 'href="Page.md"'],
+            'B15': ['id="percent%20id"', 'href="#percent%2520id"'], 'B16': ['100%2520Done.md','Why%3F.md'],
+            'B17': ['</span>[TOC]<span>'], 'B18': ['mailto:email@example.com'],
+            'B28': ['$5 to $10', 'class="math-inline">x=2</span>'],
+            'U01': ['<td>dev</td>', 'href="Page.md"'], 'U02': ['<ins class="critic-add">see <a href='],
+        }
+        for key, fragments in expected.items():
+            options = [] if key in {'B12','U01'} else ['--dialect','obsidian']
+            with self.subTest(case=key):
+                article = replay['capture'](BINARY,self.root,replay['CASES'][key].encode(),['-','--stdout',*options])
+                for fragment in fragments:
+                    self.assertIn(fragment,article)
+        for key, ids in [('B13',['istanbul','ος','a']),('B14',['html-text','html-text-1'])]:
+            toc = replay['capture'](BINARY,self.root,replay['CASES'][key].encode(),['-','--toc','--dialect','obsidian'])
+            self.assertEqual([item['id'] for item in toc],ids)
+
+    def test_rejects_ambiguous_modes_and_invalid_utf8(self):
+        for args in (["--toc", "a.md", "b.md"], ["--benchmark", "--toc", "a.md"],
+                     ["--stdout", "--toc", "-"], ["--stdout", "-"]):
+            with self.subTest(args=args):
+                for name in ("a.md", "b.md"):
+                    (self.root/name).write_text("# Test", encoding="utf-8")
+                result = subprocess.run([BINARY, *args], input=b"bad\xff", cwd=self.root,
+                                        capture_output=True, timeout=15)
+                self.assertNotEqual(result.returncode, 0)
     def test_version_matches_release_metadata(self):
         version = (pathlib.Path(__file__).resolve().parents[1] / 'version.txt').read_text().strip()
         result = subprocess.run([BINARY, '--version'], cwd=self.root, capture_output=True, text=True, timeout=30)

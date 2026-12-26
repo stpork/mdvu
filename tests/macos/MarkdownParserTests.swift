@@ -30,7 +30,7 @@ struct MarkdownParserTests {
         #expect(result.body.contains("data-renderer=\"mermaid\""))
         #expect(ResourceLoader.markdownCSS.contains(".diagram{margin:1.7em 0;padding:1.2em;overflow:auto;text-align:center;border:0;background:transparent}"))
         #expect(ResourceLoader.markdownCSS.contains(".diagram svg{max-width:100%;height:auto;background:transparent!important}"))
-        #expect(ResourceLoader.appJavaScript.contains("themeVariables:{background:'transparent'}"))
+        #expect(ResourceLoader.appJavaScript.contains("mermaid.mdvuInitialize(isDark)"))
     }
 
     @Test func testStyleTagPreservedWhileScriptDisarmed() throws {
@@ -1277,12 +1277,34 @@ struct MarkdownParserTests {
     }
 
     @MainActor
-    @Test func testVaultNavigatorOutlineViewPopulated() throws {
+    @Test func sharedNativeContract() throws {
+        struct Examples: Decodable {
+            let markdown: [String]
+            let diagrams: [String:String]
+            let zoom: [[Double]]
+        }
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ui/shared-contract.json")
+        let examples = try JSONDecoder().decode(Examples.self, from: Data(contentsOf: url))
+        #expect(Set(examples.markdown) == MarkdownDocument.supportedExtensions)
+        #expect(examples.diagrams == MarkdownDocument.diagramLanguages)
+        for row in examples.zoom {
+            #expect(abs(ZoomPolicy.previousStep(from: row[0]) - row[1]) < 0.00001)
+            #expect(abs(ZoomPolicy.nextStep(from: row[0]) - row[2]) < 0.00001)
+            #expect(ZoomPolicy.formatPercentage(row[0]) == "\(Int(row[3]))%")
+        }
+    }
+
+    @MainActor @Test func testVaultNavigatorOutlineViewPopulated() async throws {
         let fixture = Self.fixtureURL("test-light.md")
         let navView = VaultNavigatorView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
         navView.setRoot(documentURL: fixture)
 
         #expect(navView.rootItem != nil)
+        for _ in 0..<200 where navView.rootItem?.children == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(navView.rootItem?.children?.isEmpty == false)
         let childCount = navView.outlineView(NSOutlineView(), numberOfChildrenOfItem: nil)
         #expect(childCount > 0)
 

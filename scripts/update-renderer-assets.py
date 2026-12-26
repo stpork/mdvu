@@ -10,6 +10,10 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 LOCK = ROOT / 'scripts/runtime-assets'
 BUILD = ROOT / 'target/runtime-assets'
+expected = json.loads((LOCK / 'package.json').read_text())['packageManager']
+actual = 'npm@' + subprocess.check_output(['npm', '--version'], text=True).strip()
+if actual != expected:
+    raise SystemExit(f'Expected {expected}, found {actual}. Run npx --yes --package={expected} -c "python3 scripts/update-renderer-assets.py"')
 BUILD.mkdir(parents=True, exist_ok=True)
 for name in ('package.json', 'package-lock.json'):
     shutil.copyfile(LOCK / name, BUILD / name)
@@ -30,7 +34,7 @@ def bundle(entry, output, *options):
 
 entry = BUILD / 'mermaid-entry.mjs'
 entry.write_text("import mermaid from 'mermaid';\nimport elkLayouts from '@mermaid-js/layout-elk';\n"
-                 "mermaid.registerLayoutLoaders(elkLayouts);\nglobalThis.mermaid=mermaid;\n")
+                 "mermaid.registerLayoutLoaders(elkLayouts);\nimport {configureMermaid} from '../../assets/mermaid-adapter.mjs';\nglobalThis.mermaid=configureMermaid(mermaid);\n")
 mermaid = bundle(entry, BUILD / 'mermaid.js')
 entry = BUILD / 'plantuml-entry.mjs'
 entry.write_text("import * as Viz from '@viz-js/viz';\nimport * as PlantUML from '@plantuml/core';\nimport './node_modules/@plantuml/core/themes.js';\n"

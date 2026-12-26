@@ -27,9 +27,14 @@ import WebKit
     func submit(owner: UUID, request: [String: Any], complete: @escaping ([String: Any]) -> Void) {
         guard let id = request["id"] as? String, !id.isEmpty,
               let renderer = request["renderer"] as? String, ["mermaid", "plantuml"].contains(renderer),
-              let source = request["source"] as? String, source.utf8.count <= 1_000_000,
-              queue.count < 16 else {
-            complete(["id": request["id"] as? String ?? "", "error": "Invalid or excessive diagram request"]); return
+              let source = request["source"] as? String else {
+            complete(["id": request["id"] as? String ?? "", "error": "Invalid diagram request"]); return
+        }
+        guard source.utf8.count <= 1_000_000 else {
+            complete(["id": id, "error": "Diagram source exceeds 1 MB"]); return
+        }
+        guard queue.count < 16 else {
+            complete(["id": id, "error": "Diagram renderer busy"]); return
         }
         queue.append(Job(owner: owner, request: request, complete: complete))
         profiler.mark("diagram.request")
@@ -107,12 +112,12 @@ import WebKit
     }
 
     private func finish(_ result: [String: Any], discardRenderer: Bool = false) {
+        if discardRenderer { releaseRenderer() }
         guard let job = active else { return }
         deadline?.cancel(); deadline = nil; active = nil
         var reply = result; reply["id"] = job.id
         job.complete(reply)
         profiler.mark("diagram.result")
-        if discardRenderer { releaseRenderer() }
         advance()
     }
 

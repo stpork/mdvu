@@ -81,9 +81,9 @@ fn strip_html_tags(input: &str) -> String {
 
 pub(crate) fn base_slug(title: &str) -> String {
     let clean: String = title
+        .to_lowercase()
         .chars()
         .filter(|c| c.is_alphanumeric() || c.is_whitespace() || *c == '-' || *c == '_')
-        .flat_map(char::to_lowercase)
         .collect();
     let slug = clean.split_whitespace().collect::<Vec<_>>().join("-");
     if slug.is_empty() {
@@ -99,8 +99,12 @@ static DISALLOWED_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?s)<(/?)((?i-u:script|iframe|textarea|title|xmp|noembed|noframes|plaintext))([/ \t\r\n][^>]*|)>"#).unwrap()
 });
 
-static RAW_H1_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?s)<(?i-u:h1)(?:[ \t\r\n][^>]*)?>(.*?)</(?i-u:h1)>"#).unwrap());
+static HTML_HEADING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)<[hH]([1-6])([ \t\r\n][^>]*)?>(.*?)</[hH]([1-6])[ \t\r\n]*>").unwrap()
+});
+static HTML_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"[ \t\r\n][iI][dD][ \t]*=[ \t]*(?:"([^"]+)"|'([^']+)'|([^ \t\r\n>]+))"#).unwrap()
+});
 
 fn apply_tagfilter<'a>(raw_html: CowStr<'a>) -> CowStr<'a> {
     if !FastScan::contains_ascii(&raw_html, b'<') {
@@ -124,7 +128,7 @@ pub struct MarkdownParser {
 
 fn diagram(renderer: &str, theme: &str, source: &str, needs_engine: &mut bool) -> Event<'static> {
     let key = compute_diagram_cache_key(renderer, theme, source);
-    let html = if let Some(svg) = DiagramCache::global().read(&key) {
+    let html = if let Some(svg) = DiagramCache::global().read_shared(&key) {
         format!(
             r#"<figure class="diagram diagram-rendered" data-renderer="{renderer}" data-cache-key="{key}">{svg}</figure>"#
         )
@@ -191,27 +195,104 @@ impl Headings {
                     return;
                 };
                 let title = self.text.trim().to_owned();
-                let base = self.explicit.take().unwrap_or_else(|| base_slug(&title));
-                let count = self.counts.entry(base.clone()).or_default();
-                let id = loop {
-                    let id = if *count == 0 {
-                        base.clone()
-                    } else {
-                        format!("{base}-{count}")
-                    };
-                    *count += 1;
-                    if self.used.insert(id.clone()) {
-                        break id;
+                let explicit = self.explicit.take();
+                self.insert(level as u8, title, explicit);
+            }
+            Event::Html(raw) if raw.contains("<h") || raw.contains("<H") => {
+                for caps in HTML_HEADING.captures_iter(raw) {
+                    if caps[1] != caps[4] {
+                        continue;
                     }
-                };
-                self.entries.push(TocEntry {
-                    level: level as u8,
-                    title,
-                    id,
-                });
+                    let id = caps
+                        .get(2)
+                        .and_then(|attrs| HTML_ID.captures(attrs.as_str()))
+                        .and_then(|attrs| {
+                            attrs
+                                .iter()
+                                .skip(1)
+                                .flatten()
+                                .next()
+                                .map(|m| unescape_html(m.as_str()))
+                        });
+                    let title = unescape_html(&strip_html_tags(&caps[3])).trim().to_owned();
+                    self.insert(caps[1].as_bytes()[0] - b'0', title, id);
+                }
             }
             _ => {}
         }
+    }
+
+    fn insert(&mut self, level: u8, title: String, explicit: Option<String>) {
+        let base = explicit.unwrap_or_else(|| base_slug(&title));
+        let count = self.counts.entry(base.clone()).or_default();
+        let id = loop {
+            let id = if *count == 0 {
+                base.clone()
+            } else {
+                format!("{base}-{count}")
+            };
+            *count += 1;
+            if self.used.insert(id.clone()) {
+                break id;
+            }
+        };
+        self.entries.push(TocEntry { level, title, id });
+    }
+}
+
+// Recognize a callout only at the start of a real block quote. Keep its title
+// in the Markdown event stream so inline code and emphasis stay intact.
+#[derive(Clone, Copy)]
+enum Callout {
+    Aside,
+    Details,
+}
+impl Callout {
+    fn open(line: &str) -> Option<(Self, usize, String)> {
+        let marker = line.strip_prefix('>')?.trim_start().strip_prefix("[!")?;
+        let (kind, tail) = marker.split_once(']')?;
+        if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return None;
+        }
+        let (mode, open, tail) = match tail.as_bytes().first() {
+            Some(b'+') => (Self::Details, " open", &tail[1..]),
+            Some(b'-') => (Self::Details, "", &tail[1..]),
+            _ => (Self::Aside, "", tail),
+        };
+        let title = tail.trim_start();
+        let kind = kind.to_ascii_lowercase();
+        let (container, heading) = match mode {
+            Self::Details => ("details", "summary"),
+            Self::Aside => ("aside", "div"),
+        };
+        let mut html = format!(
+            r#"<{container} class="callout callout-{kind}"{open}><{heading} class="callout-title">"#
+        );
+        if title.is_empty() {
+            let mut label = kind;
+            label[..1].make_ascii_uppercase();
+            html.push_str(&label);
+        }
+        Some((mode, line.len() - title.len(), html))
+    }
+
+    fn title_end(self, paragraph: bool) -> Event<'static> {
+        let end = match (self, paragraph) {
+            (Self::Aside, true) => "</div><div><p>",
+            (Self::Aside, false) => "</div><div>",
+            (Self::Details, true) => "</summary><div><p>",
+            (Self::Details, false) => "</summary><div>",
+        };
+        Event::Html(end.into())
+    }
+    fn close(self) -> Event<'static> {
+        Event::Html(
+            match self {
+                Self::Aside => "</div></aside>\n",
+                Self::Details => "</div></details>\n",
+            }
+            .into(),
+        )
     }
 }
 
@@ -266,290 +347,192 @@ impl MarkdownParser {
         let mut finder = linkify::LinkFinder::new();
         finder.url_must_have_scheme(false);
         finder.kinds(&[linkify::LinkKind::Url, linkify::LinkKind::Email]);
-        let stream = events(source).filter_map(|event| {
-            headings.observe(&event);
-            match event {
-                Event::Html(raw) => {
-                    has_math |= raw.contains("<div class=\"math-display\">")
-                        || raw.contains("<span class=\"math-inline\">");
-                    Some(Event::Html(apply_tagfilter(raw)))
-                }
-                Event::InlineHtml(raw) => {
-                    if raw.starts_with("<span class=\"math-inline\">")
-                        || raw.starts_with("<div class=\"math-display\">")
-                    {
-                        has_math = true;
-                        in_math = true;
-                    } else if in_math && matches!(raw.as_ref(), "</span>" | "</div>") {
-                        in_math = false;
-                    } else if raw.get(..2).is_some_and(|s| s.eq_ignore_ascii_case("<a"))
-                        && raw
-                            .as_bytes()
-                            .get(2)
-                            .is_some_and(|c| *c == b'>' || c.is_ascii_whitespace())
-                    {
-                        in_anchor = true;
-                    } else if raw.eq_ignore_ascii_case("</a>") {
-                        in_anchor = false;
+        let mut quotes = Vec::new();
+        let mut title_start = None;
+        let stream = events(source)
+            .into_offset_iter()
+            .filter_map(|(event, range)| {
+                if let Event::Start(Tag::BlockQuote(_)) = event {
+                    let line = source[range.clone()].lines().next().unwrap_or("");
+                    if let Some((kind, offset, html)) = Callout::open(line) {
+                        quotes.push(Some(kind));
+                        title_start = Some((kind, range.start + offset));
+                        return Some(Event::Html(html.into()));
                     }
-                    Some(Event::InlineHtml(apply_tagfilter(raw)))
+                    quotes.push(None);
                 }
-                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang))) => {
-                    inside_code_block = Some(lang.to_string());
-                    code_buffer.clear();
-                    None
+                if let Event::End(TagEnd::BlockQuote(_)) = event {
+                    title_start = None;
+                    if let Some(kind) = quotes.pop().flatten() {
+                        return Some(kind.close());
+                    }
                 }
-                Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => {
-                    inside_code_block = Some(String::new());
-                    code_buffer.clear();
-                    None
+                if let Some((kind, start)) = title_start {
+                    match event {
+                        Event::Start(Tag::Paragraph) => return None,
+                        Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph) => {
+                            title_start = None;
+                            return Some(kind.title_end(!matches!(event, Event::End(_))));
+                        }
+                        Event::Text(ref text) if range.start < start && start < range.end => {
+                            return Some(Event::Text(text.trim_start().to_owned().into()));
+                        }
+                        _ if range.end <= start => return None,
+                        _ => {}
+                    }
                 }
-                Event::End(TagEnd::CodeBlock) => {
-                    let lang = inside_code_block.take()?;
-                    let clean_lang = lang
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    let trimmed_code = code_buffer.trim_matches(|c| c == '\n' || c == '\r');
-
-                    if enable_diagrams && (clean_lang == "mermaid" || clean_lang == "zenuml") {
-                        let diagram_source = if clean_lang == "zenuml"
-                            && trimmed_code.lines().next().map(str::trim) != Some("zenuml")
+                headings.observe(&event);
+                match event {
+                    Event::Html(raw) => {
+                        has_math |= raw.contains("<div class=\"math-display\">")
+                            || raw.contains("<span class=\"math-inline\">");
+                        Some(Event::Html(apply_tagfilter(raw)))
+                    }
+                    Event::InlineHtml(raw) => {
+                        if raw.starts_with("<span class=\"math-inline\">")
+                            || raw.starts_with("<div class=\"math-display\">")
                         {
-                            CowStr::from(format!("zenuml\n{trimmed_code}"))
-                        } else {
-                            CowStr::from(trimmed_code)
-                        };
-                        Some(diagram(
-                            "mermaid",
-                            diagram_theme,
-                            &diagram_source,
-                            &mut has_mermaid,
-                        ))
-                    } else if enable_diagrams
-                        && matches!(
-                            clean_lang.as_str(),
-                            "plantuml" | "puml" | "dot" | "graphviz"
-                        )
-                    {
-                        let source = if matches!(clean_lang.as_str(), "dot" | "graphviz") {
-                            CowStr::from(format!("@startdot\n{trimmed_code}\n@enddot"))
-                        } else {
-                            CowStr::from(trimmed_code)
-                        };
-                        Some(diagram(
-                            "plantuml",
-                            diagram_theme,
-                            &source,
-                            &mut has_plantuml,
-                        ))
-                    } else if clean_lang == "math" || clean_lang == "latex" || clean_lang == "katex"
-                    {
-                        has_math = true;
-                        let html = format!(
-                            "<div class=\"math-display\">{}</div>",
-                            escape_html(trimmed_code)
-                        );
-                        Some(Event::Html(html.into()))
-                    } else {
-                        let class_attr = if clean_lang.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" class=\"language-{}\"", escape_html(&clean_lang))
-                        };
-                        let html = format!(
-                            "<pre><code{class_attr}>{}</code></pre>",
-                            escape_html(&code_buffer)
-                        );
-                        Some(Event::Html(html.into()))
+                            has_math = true;
+                            in_math = true;
+                        } else if in_math && matches!(raw.as_ref(), "</span>" | "</div>") {
+                            in_math = false;
+                        } else if raw.get(..2).is_some_and(|s| s.eq_ignore_ascii_case("<a"))
+                            && raw
+                                .as_bytes()
+                                .get(2)
+                                .is_some_and(|c| *c == b'>' || c.is_ascii_whitespace())
+                        {
+                            in_anchor = true;
+                        } else if raw
+                            .strip_suffix('>')
+                            .is_some_and(|s| s.trim_end().eq_ignore_ascii_case("</a"))
+                        {
+                            in_anchor = false;
+                        }
+                        Some(Event::InlineHtml(apply_tagfilter(raw)))
                     }
+                    Event::Start(Tag::CodeBlock(kind)) => {
+                        let lang = match kind {
+                            CodeBlockKind::Fenced(info) => info
+                                .split_whitespace()
+                                .next()
+                                .unwrap_or("")
+                                .to_ascii_lowercase(),
+                            CodeBlockKind::Indented => String::new(),
+                        };
+                        if matches!(lang.as_str(), "math" | "latex" | "katex")
+                            || (enable_diagrams
+                                && matches!(
+                                    lang.as_str(),
+                                    "mermaid" | "zenuml" | "plantuml" | "puml" | "dot" | "graphviz"
+                                ))
+                        {
+                            inside_code_block = Some(lang);
+                            code_buffer.clear();
+                            None
+                        } else {
+                            inside_code_block = Some(String::new());
+                            let start = if lang.is_empty() {
+                                "<pre><code>".to_owned()
+                            } else {
+                                format!(r#"<pre><code class="language-{}">"#, escape_html(&lang))
+                            };
+                            Some(Event::Html(start.into()))
+                        }
+                    }
+                    Event::End(TagEnd::CodeBlock) => {
+                        let clean_lang = inside_code_block.take()?;
+                        if clean_lang.is_empty() {
+                            return Some(Event::Html("</code></pre>".into()));
+                        }
+                        let trimmed_code = code_buffer.trim_matches(|c| c == '\n' || c == '\r');
+
+                        if enable_diagrams && (clean_lang == "mermaid" || clean_lang == "zenuml") {
+                            let diagram_source = if clean_lang == "zenuml"
+                                && trimmed_code.lines().next().map(str::trim) != Some("zenuml")
+                            {
+                                CowStr::from(format!("zenuml\n{trimmed_code}"))
+                            } else {
+                                CowStr::from(trimmed_code)
+                            };
+                            Some(diagram(
+                                "mermaid",
+                                diagram_theme,
+                                &diagram_source,
+                                &mut has_mermaid,
+                            ))
+                        } else if enable_diagrams
+                            && matches!(
+                                clean_lang.as_str(),
+                                "plantuml" | "puml" | "dot" | "graphviz"
+                            )
+                        {
+                            let source = if matches!(clean_lang.as_str(), "dot" | "graphviz") {
+                                CowStr::from(format!("@startdot\n{trimmed_code}\n@enddot"))
+                            } else {
+                                CowStr::from(trimmed_code)
+                            };
+                            Some(diagram(
+                                "plantuml",
+                                diagram_theme,
+                                &source,
+                                &mut has_plantuml,
+                            ))
+                        } else {
+                            has_math = true;
+                            let html = format!(
+                                "<div class=\"math-display\">{}</div>",
+                                escape_html(trimmed_code)
+                            );
+                            Some(Event::Html(html.into()))
+                        }
+                    }
+                    Event::Text(text) if inside_code_block.is_some() => {
+                        if inside_code_block.as_deref() == Some("") {
+                            Some(Event::Text(text))
+                        } else {
+                            code_buffer.push_str(&text);
+                            None
+                        }
+                    }
+                    Event::Start(Tag::Link { .. } | Tag::Image { .. }) => {
+                        link_depth += 1;
+                        Some(event)
+                    }
+                    Event::End(TagEnd::Link | TagEnd::Image) => {
+                        link_depth = link_depth.saturating_sub(1);
+                        Some(event)
+                    }
+                    Event::Text(text)
+                        if link_depth == 0
+                            && !in_anchor
+                            && !in_math
+                            && headings.level.is_none()
+                            && memchr::memchr3(b'@', b'.', b':', text.as_bytes()).is_some() =>
+                    {
+                        Some(linkify_text(&finder, text))
+                    }
+                    _ => Some(event),
                 }
-                Event::Text(ref text) if inside_code_block.is_some() => {
-                    code_buffer.push_str(text);
-                    None
-                }
-                Event::Start(Tag::Link { .. } | Tag::Image { .. }) => {
-                    link_depth += 1;
-                    Some(event)
-                }
-                Event::End(TagEnd::Link | TagEnd::Image) => {
-                    link_depth = link_depth.saturating_sub(1);
-                    Some(event)
-                }
-                Event::Text(text)
-                    if link_depth == 0
-                        && !in_anchor
-                        && !in_math
-                        && headings.level.is_none()
-                        && memchr::memchr3(b'@', b'.', b':', text.as_bytes()).is_some() =>
-                {
-                    Some(linkify_text(&finder, text))
-                }
-                _ => Some(event),
-            }
-        });
+            });
 
         let mut html_out = String::with_capacity(source.len() + source.len() / 2);
         html::push_html(&mut html_out, stream);
 
         let toc = headings.entries;
-        let mut doc_title = toc
+        let doc_title = toc
             .iter()
             .find(|h| h.level == 1 && !h.title.is_empty())
             .map(|h| h.title.clone());
-        let final_body = Self::replace_callout_blocks(html_out);
-
-        if doc_title.is_none()
-            && (FastScan::contains_token(&final_body, "<h1")
-                || FastScan::contains_token(&final_body, "<H1"))
-        {
-            if let Some(caps) = RAW_H1_RE.captures(&final_body) {
-                if let Some(m) = caps.get(1) {
-                    let cleaned = unescape_html(&strip_html_tags(m.as_str()))
-                        .trim()
-                        .to_string();
-                    if !cleaned.is_empty() {
-                        doc_title = Some(cleaned);
-                    }
-                }
-            }
-        }
 
         RenderedDocument {
-            body: final_body,
+            body: html_out,
             title: doc_title,
             toc,
             has_mermaid,
             has_plantuml,
             has_math,
         }
-    }
-
-    fn replace_callout_blocks(input: String) -> String {
-        let marker = "MDVU-CALLOUT-";
-        if !FastScan::contains_token(&input, marker) {
-            return input;
-        }
-
-        let mut result = String::with_capacity(input.len());
-        let mut cursor = 0;
-
-        while let Some(marker_rel) = input[cursor..].find(marker) {
-            let marker_pos = cursor + marker_rel;
-
-            let search_back_start = if marker_pos > cursor + 200 {
-                let mut s = marker_pos - 200;
-                while s < marker_pos && !input.is_char_boundary(s) {
-                    s += 1;
-                }
-                s
-            } else {
-                cursor
-            };
-
-            let Some(bq_rel) = input[search_back_start..marker_pos].rfind("<blockquote>") else {
-                result.push_str(&input[cursor..marker_pos + marker.len()]);
-                cursor = marker_pos + marker.len();
-                continue;
-            };
-            let bq_start = search_back_start + bq_rel;
-
-            let mut scan = marker_pos + marker.len();
-            let mut depth = 0;
-            let mut bq_end = None;
-
-            while scan < input.len() {
-                if let Some(next_lt) = input[scan..].find('<') {
-                    let tag_pos = scan + next_lt;
-                    let rem = &input[tag_pos..];
-                    if rem.starts_with("<blockquote>") {
-                        depth += 1;
-                        scan = tag_pos + 12;
-                    } else if rem.starts_with("</blockquote>") {
-                        if depth == 0 {
-                            bq_end = Some(tag_pos);
-                            break;
-                        }
-                        depth -= 1;
-                        scan = tag_pos + 13;
-                    } else {
-                        scan = tag_pos + 1;
-                    }
-                } else {
-                    break;
-                }
-            }
-
-            let Some(bq_end_pos) = bq_end else {
-                result.push_str(&input[cursor..marker_pos + marker.len()]);
-                cursor = marker_pos + marker.len();
-                continue;
-            };
-
-            let marker_end = marker_pos + marker.len();
-            let Some(strong_end_rel) = input[marker_end..bq_end_pos].find("</strong>") else {
-                result.push_str(&input[cursor..marker_end]);
-                cursor = marker_end;
-                continue;
-            };
-            let strong_end_pos = marker_end + strong_end_rel;
-            let callout_type = input[marker_end..strong_end_pos]
-                .trim()
-                .to_ascii_lowercase();
-
-            let fold = callout_type.ends_with(['+', '-']);
-            let open = if callout_type.ends_with('+') {
-                " open"
-            } else {
-                ""
-            };
-            let callout_type = callout_type.trim_end_matches(['+', '-']);
-            if callout_type.is_empty() || !callout_type.bytes().all(|b| b.is_ascii_alphabetic()) {
-                result.push_str(&input[cursor..marker_end]);
-                cursor = marker_end;
-                continue;
-            }
-
-            let Some(p_end_rel) = input[strong_end_pos..bq_end_pos].find("</p>") else {
-                result.push_str(&input[cursor..marker_end]);
-                cursor = marker_end;
-                continue;
-            };
-            let p_end_pos = strong_end_pos + p_end_rel;
-            let raw_title = input[strong_end_pos + 9..p_end_pos].trim();
-            let title = if raw_title.is_empty() {
-                let mut c = callout_type.chars();
-                match c.next() {
-                    None => String::new(),
-                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                }
-            } else {
-                raw_title.to_string()
-            };
-
-            let body = input[p_end_pos + 4..bq_end_pos].trim_start_matches(['\n', '\r']);
-            let processed_body = if FastScan::contains_token(body, "MDVU-CALLOUT-") {
-                Self::replace_callout_blocks(body.to_string())
-            } else {
-                body.to_string()
-            };
-
-            result.push_str(&input[cursor..bq_start]);
-            let (container, heading) = if fold {
-                ("details", "summary")
-            } else {
-                ("aside", "div")
-            };
-            result.push_str(&format!(
-                "<{container} class=\"callout callout-{callout_type}\"{open}><{heading} class=\"callout-title\">{title}</{heading}><div>{processed_body}</div></{container}>"
-            ));
-
-            cursor = bq_end_pos + 13;
-        }
-
-        result.push_str(&input[cursor..]);
-        result
     }
 }
 

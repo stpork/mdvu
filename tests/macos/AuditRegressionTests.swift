@@ -34,6 +34,9 @@ struct AuditRegressionTests {
         let cell = nav.outlineView(outline, viewFor: nil, item: outline.item(atRow: outline.selectedRow)!) as? NSTableCellView
         #expect(cell?.textField?.stringValue == "Notes/b.markdown")
         nav.setMode(.tree)
+        for _ in 0..<200 where outline.selectedRow < 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect((outline.item(atRow: outline.selectedRow) as? VaultItem)?.url == second)
         weak var oldTreeChild = nav.rootItem?.children?.first
         nav.setMode(.list)

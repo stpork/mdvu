@@ -42,6 +42,7 @@ public final class MdvuCoreBridge: @unchecked Sendable {
     private var fnToc: TocFunc?
     private var fnRenderBody: RenderBodyFunc?
     private var fnRender: RenderFunc?
+    private var fnExport: RenderFunc?
     private var fnGetHtml: GetStrFunc?
     private var fnGetBody: GetStrFunc?
     private var fnGetTitle: GetStrFunc?
@@ -103,6 +104,9 @@ public final class MdvuCoreBridge: @unchecked Sendable {
 
         self.handle = handle
         self.fnVersion = unsafeBitCast(symVersion, to: VersionFunc.self)
+        if let sym = dlsym(handle, "mdvu_export_html_bytes") {
+            self.fnExport = unsafeBitCast(sym, to: RenderFunc.self)
+        }
         self.fnRender = unsafeBitCast(symRender, to: RenderFunc.self)
         self.fnGetHtml = unsafeBitCast(symGetHtml, to: GetStrFunc.self)
         self.fnGetBody = unsafeBitCast(symGetBody, to: GetStrFunc.self)
@@ -245,6 +249,7 @@ public final class MdvuCoreBridge: @unchecked Sendable {
 
     public func render(
         source: String,
+        htmlOnly: Bool = false,
         title: String? = nil,
         dialect: String? = nil,
         theme: String = "system",
@@ -255,7 +260,7 @@ public final class MdvuCoreBridge: @unchecked Sendable {
         enableDiagrams: Bool = true
     ) -> (html: String, tocJSON: String)? {
         guard isAvailable,
-              let fnRender = fnRender,
+              let fnRender = htmlOnly ? (fnExport ?? fnRender) : fnRender,
               let fnGetHtml = fnGetHtml,
               let fnGetToc = fnGetToc,
               let fnFreeDoc = fnFreeDoc else {
@@ -284,7 +289,7 @@ public final class MdvuCoreBridge: @unchecked Sendable {
                             defer { fnFreeDoc(doc) }
 
                             let html = fnGetHtml(doc).map { String(cString: $0) } ?? ""
-                            let toc = fnGetToc(doc).map { String(cString: $0) } ?? "[]"
+                            let toc = htmlOnly ? "[]" : (fnGetToc(doc).map { String(cString: $0) } ?? "[]")
 
                             return (html: html, tocJSON: toc)
                         }

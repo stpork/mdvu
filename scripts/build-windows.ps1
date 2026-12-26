@@ -141,7 +141,23 @@ if (Test-Path "packaging/winget/stpork.mdvu.yaml.template") {
         -replace "VERSION_PLACEHOLDER", $Version `
         -replace "MSI_SHA256_PLACEHOLDER", $MsiHash.ToUpper() `
         -replace "ZIP_SHA256_PLACEHOLDER", $ZipHash.ToUpper()
-    Set-Content -Path "dist/stpork.mdvu.yaml" -Value $WingetContent -Encoding UTF8
+    $Manifest = "dist/stpork.mdvu.yaml"
+    Set-Content -Path $Manifest -Value $WingetContent -Encoding utf8
+    $Generated = [IO.File]::ReadAllText((Resolve-Path $Manifest)).Replace("`r", "")
+    if ($Generated.Contains('_PLACEHOLDER') -or -not $Generated.Contains("PackageVersion: $Version`n")) {
+        throw 'WinGet manifest version or template mismatch'
+    }
+    foreach ($Package in @($MsiPath, $ZipPath)) {
+        $Url = "https://github.com/stpork/mdvu/releases/download/v$Version/$(Split-Path $Package -Leaf)"
+        $Digest = (Get-FileHash -Path $Package -Algorithm SHA256).Hash.ToUpperInvariant()
+        if (-not $Generated.Contains("    InstallerUrl: $Url`n    InstallerSha256: $Digest`n")) {
+            throw "WinGet manifest does not describe $Package"
+        }
+    }
+    if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
+        & winget.exe validate --manifest $Manifest
+        if ($LASTEXITCODE -ne 0) { throw 'WinGet validation failed' }
+    }
 }
 
 if (Test-Path "packaging/chocolatey/mdvu.nuspec.template") {

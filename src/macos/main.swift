@@ -16,6 +16,12 @@ if options.showVersion {
     print("mdvu \(AppBundle.version)")
     exit(EXIT_SUCCESS)
 }
+if (options.isHeadless || options.benchmark) && options.paths.count > 1 {
+    fail("headless commands accept only one input file")
+}
+if [options.benchmark, options.outputTOC, options.outputPath != nil, options.forceStdout].filter({ $0 }).count > 1 {
+    fail("choose only one of --benchmark, --toc, --output and --stdout")
+}
 if options.snapshotPath != nil && (options.paths.count != 1 || options.isHeadless || options.benchmark) {
     fail("--snapshot requires one input file and cannot be combined with headless export")
 }
@@ -65,7 +71,8 @@ if options.isHeadless {
         baseURL = nil
         defaultTitle = "Document"
         let data = FileHandle.standardInput.readDataToEndOfFile()
-        inputContent = String(decoding: data, as: UTF8.self)
+        guard let source = String(data: data, encoding: .utf8) else { fail("stdin is not valid UTF-8") }
+        inputContent = source
     }
 
     let docTitle = options.title ?? defaultTitle
@@ -81,6 +88,7 @@ if options.isHeadless {
 
     if let rendered = MdvuCoreBridge.shared.render(
            source: inputContent,
+           htmlOnly: true,
            title: docTitle,
            dialect: dialectStr,
            theme: options.theme.rawValue,
@@ -103,7 +111,7 @@ if options.isHeadless {
             exit(EXIT_SUCCESS)
         }
     } else {
-        fputs("mdvu: mdvu-core failed to render the document\n", stderr)
+        fputs("mdvu: could not export HTML. Check the input and required offline engine resources\n", stderr)
         exit(EXIT_FAILURE)
     }
 }

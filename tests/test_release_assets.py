@@ -117,6 +117,13 @@ class ReleaseAssetsTests(unittest.TestCase):
             release.prepare_latest_aliases(self.root, "0.5.0")
         self.assertFalse((self.root / "mdvu-macos.dmg").exists())
 
+    def test_digest_required_even_for_same_size_and_aliases(self):
+        path = self.changelog
+        item = {"name": path.name, "size": path.stat().st_size, "state": "uploaded"}
+        for assets in ([item], [dict(item, digest='sha256:' + '0'*64)], [item, item]):
+            with self.assertRaises(ValueError):
+                release.verify_upload([path], assets)
+
     def test_incomplete_upload_stays_draft(self):
         with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "")) as run, \
              patch.object(release.subprocess, "check_output", return_value=json.dumps({"assets": []})):
@@ -127,8 +134,9 @@ class ReleaseAssetsTests(unittest.TestCase):
 
     def test_publishes_only_after_all_uploads_are_verified(self):
         def uploaded(*args, **kwargs):
-            return json.dumps({"assets": [{"name": p.name, "size": p.stat().st_size}
-                                         for p in self.root.iterdir()]})
+            return json.dumps({"assets": [{"name": p.name, "size": p.stat().st_size, "state": "uploaded",
+                                          "digest": "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()}
+                                         for p in self.root.iterdir() if p.name not in {"CHANGELOG.md", "release-notes.md"}]})
         result = subprocess.CompletedProcess([], 0, '{"isDraft": true}')
         with patch.object(release.subprocess, "run", return_value=result) as run, \
              patch.object(release.subprocess, "check_output", side_effect=uploaded):
