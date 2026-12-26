@@ -570,8 +570,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private func updateWindowTitle(for url: URL) {
         guard let window else { return }
         // AppKit synchronously requests the document proxy icon from IconServices.
-        // Report-only sessions have no interactive title bar and can lack that service.
-        if !UIAudit.reportOnly, window.representedURL != url {
+        // Offscreen snapshots and automated audits have no interactive title bar.
+        if options.snapshotPath == nil, window.representedURL != url {
             window.representedURL = url
         }
         window.title = url.lastPathComponent

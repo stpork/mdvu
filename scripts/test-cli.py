@@ -243,11 +243,17 @@ class NativeCLI(unittest.TestCase):
     def test_snapshot_failure_is_visible(self):
         doc = self.root / "source.md"
         doc.write_bytes(b"# Original")
-        for out in [doc, self.root / "absent" / "file.png"]:
-            result = subprocess.run([BINARY, doc, "--snapshot", out], capture_output=True, timeout=30)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertTrue(result.stderr)
-            self.assertEqual(doc.read_bytes(), b"# Original")
+        for out, reason in [
+            (doc, b"overwrite the input"),
+            (self.root / "absent" / "file.png", b"snapshot directory"),
+            (doc / "file.png", b"snapshot directory"),
+            (self.root, b"destination is a directory"),
+        ]:
+            with self.subTest(out=out):
+                result = subprocess.run([BINARY, doc, "--snapshot", out], capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(doc.read_bytes(), b"# Original")
 
     def test_standalone_skips_cached_engines_and_literal_math(self):
         cache = self.root / "cache"

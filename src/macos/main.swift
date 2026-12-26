@@ -25,13 +25,22 @@ if [options.benchmark, options.outputTOC, options.outputPath != nil, options.for
 if options.snapshotPath != nil && (options.paths.count != 1 || options.isHeadless || options.benchmark) {
     fail("--snapshot requires one input file and cannot be combined with headless export")
 }
-if options.snapshotPath != nil, !UIAudit.reportOnly, UIAudit.screenIsLocked {
-    fail("cannot capture a snapshot while the screen is locked")
-}
 if let output = options.outputPath ?? options.snapshotPath {
     for input in options.paths where input != "-" && CLIOptions.sameFile(input, output) {
         fail("output would overwrite the input document")
     }
+}
+if let snapshot = options.snapshotPath, !UIAudit.reportOnly {
+    // Reject invalid destinations before launching AppKit or rendering a document.
+    let parent = URL(fileURLWithPath: snapshot).deletingLastPathComponent().path
+    var directory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: parent, isDirectory: &directory), directory.boolValue else {
+        fail("snapshot directory does not exist or is not a directory: '\(parent)'")
+    }
+    if FileManager.default.fileExists(atPath: snapshot, isDirectory: &directory), directory.boolValue {
+        fail("snapshot destination is a directory: '\(snapshot)'")
+    }
+    if UIAudit.screenIsLocked { fail("cannot capture a snapshot while the screen is locked") }
 }
 guard MdvuCoreBridge.shared.isAvailable else {
     let message = "mdvu-core is missing or incompatible. Rebuild or reinstall mdvu."
