@@ -1,3 +1,4 @@
+window.__mdvuProfileDiagrams=true;
 // Content-only audit. No zoom, scrolling benchmark, panel changes or fullscreen transitions.
 (async () => {
   const start = performance.now();
@@ -25,6 +26,7 @@
     await frame(); await frame();
     const diagramsReadyMs = performance.now() - start;
     const figures = [...article.querySelectorAll('figure.diagram')];
+    const policy = window.__mdvuContentPolicy || {};
     const details = [];
     for (const figure of figures) {
       // Mount virtualized SVGs only to inspect their actual output, not to measure scroll speed.
@@ -35,7 +37,17 @@
       const text = (svg ? [...svg.querySelectorAll('text,title,desc')].map(n=>n.textContent).join('\n') : figure.textContent || '').trim();
       const errorKind = window.__mdvuDiagramOutputError(figure.dataset.renderer,text);
       const error = figure.classList.contains('diagram-error') || errorKind;
-      details.push({renderer:figure.dataset.renderer, cacheKey:figure.dataset.cacheKey, source:originalSources.get(figure)||figure.querySelector('pre')?.textContent||'', status:error?'error':svg?'rendered':window.__mdvuHasDiagramSVG?.(figure)?'cached':'unresolved', errorKind:errorKind||undefined, error:error?text.slice(-1500):undefined});
+      const bounds = svg?.getBoundingClientRect();
+      const labels = svg ? [...svg.querySelectorAll('text,foreignObject')].filter(n=>n.textContent.trim()) : [];
+      const outside = labels.filter(label=>{
+        const r = label.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && (r.left < bounds.left-1 || r.right > bounds.right+1 || r.top < bounds.top-1 || r.bottom > bounds.bottom+1);
+      }).map(label=>label.textContent.trim().slice(0,100));
+      const id = figure.previousElementSibling?.textContent.match(/\bD\d{3}\b/)?.[0];
+      const visibleText = labels.filter(n=>n.getBoundingClientRect().width>0).map(n=>n.textContent).join(' ').replace(/\s+/g,' ');
+      const absent = (policy.labels?.[id] || []).filter(label=>!visibleText.includes(label));
+      const geometryOK = !!bounds?.width && !!bounds.height && !outside.length && !absent.length && (!id || !!visibleText.trim());
+      details.push({geometryOK,outside,absent,renderer:figure.dataset.renderer, cacheKey:figure.dataset.cacheKey, source:originalSources.get(figure)||figure.querySelector('pre')?.textContent||'', status:error?'error':svg?'rendered':window.__mdvuHasDiagramSVG?.(figure)?'cached':'unresolved', errorKind:errorKind||undefined, error:error?text.slice(-1500):undefined});
     }
     const cases = [...article.querySelectorAll('h2')].filter(h=>/\bD\d{3}\b/.test(h.textContent)).map(heading => {
       const block = heading.nextElementSibling;
@@ -43,13 +55,14 @@
       return {id:heading.textContent.match(/\bD\d{3}\b/)[0], heading:heading.textContent.trim(), ...(index>=0?details[index]:{status:block?.matches('pre')?'source':'unresolved'})};
     });
     window.scrollTo({top:0,behavior:'instant'}); await frame(); await frame();
-    const expectedIds = window.__mdvuExpectedContentCases || [];
+    const expectedIds = policy.ids || [];
     const actualIds = cases.map(c=>c.id);
     const catalogueComplete = actualIds.length===expectedIds.length && new Set(actualIds).size===actualIds.length && expectedIds.every(id=>actualIds.includes(id));
-    const supported = item=>item && ['rendered','cached'].includes(item.status);
-    const requiredCasesRendered = (window.__mdvuExpectedRenderedContentCases||[]).every(id=>supported(cases.find(c=>c.id===id)));
-    const requiredDiagramsRendered = !window.__mdvuRequireAllDiagrams || details.every(supported);
-    send({passed:catalogueComplete&&requiredCasesRendered&&requiredDiagramsRendered&&details.every(d=>d.status!=='unresolved')&&cases.every(c=>c.status!=='unresolved'), profile:'content-only', catalogueComplete, requiredCasesRendered, requiredDiagramsRendered,
+    const supported = item=>item && item.status==='rendered' && item.geometryOK;
+    const requiredCasesRendered = expectedIds.every(id=>supported(cases.find(c=>c.id===id)));
+    const requiredDiagramsRendered = !policy.requireAll || details.every(supported);
+    const media=checkMedia(article,policy);
+    send({mediaOK:media.passed,passed:media.passed&&catalogueComplete&&requiredCasesRendered&&requiredDiagramsRendered&&details.every(d=>d.status!=='unresolved')&&cases.every(c=>c.status!=='unresolved'), profile:'content-only', catalogueComplete, requiredCasesRendered, requiredDiagramsRendered,
       timingNote:'Times begin in the documentReady audit callback. They are not process startup, file-open latency or physical first paint. Inspection scroll is excluded from diagramsReadyMs.',
       firstFramesMs, diagramsReadyMs, auditMs:performance.now()-start, viewport:{width:innerWidth,height:innerHeight},
       diagrams:details, cases, headings:article.querySelectorAll('h1,h2,h3,h4,h5,h6').length,

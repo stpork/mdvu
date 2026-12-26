@@ -30,14 +30,21 @@ el.innerHTML=out;
 };
 const documentGeneration=()=>Number(document.querySelector('meta[name="mdvu-generation"]')?.content);
 let lastTOCKey='';
+const headingSlug=title=>title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu,'').trim().replace(/\s+/g,'-');
+const headingTitle=heading=>{
+  if(!heading.querySelector('img[alt],.footnote-reference'))return heading.textContent.trim();
+  const copy=heading.cloneNode(true);
+  copy.querySelectorAll('.footnote-reference').forEach(ref=>ref.remove());
+  copy.querySelectorAll('img[alt]').forEach(img=>img.replaceWith(document.createTextNode(img.alt)));
+  return copy.textContent.trim();
+};
 const decorateHeadings=()=>{
 const counts=new Map,usedIDs=new Set,entries=[];
 document.querySelectorAll('article h1,article h2,article h3,article h4,article h5,article h6').forEach(heading=>{
 heading.querySelector('.heading-anchor')?.remove();
-const copy=heading.cloneNode(true);copy.querySelectorAll('img[alt]').forEach(img=>img.replaceWith(document.createTextNode(img.alt)));
-const title=copy.textContent.trim();
+const title=headingTitle(heading);
 const explicit=!!heading.id&&!heading.dataset.mdvuGeneratedId;
-const base=explicit?heading.id:title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu,'').trim().replace(/\s+/g,'-')||'section';
+const base=explicit?heading.id:headingSlug(title)||'section';
 let count=counts.get(base)||0;
 let id=(count?`${base}-${count}`:base);
 while(usedIDs.has(id)){count++;id=`${base}-${count}`}
@@ -52,7 +59,7 @@ content.append(...heading.childNodes);heading.append(content);
 }
 const anchor=document.createElement('a');
 anchor.className='heading-anchor';
-anchor.href=`#${heading.id}`;
+anchor.href='#'+encodeURIComponent(heading.id);
 anchor.textContent='#';
 heading.prepend(anchor);
 });
@@ -117,7 +124,7 @@ if(window.__mdvuMermaidReady)return window.__mdvuMermaidReady;
 window.__mdvuMermaidReady=new Promise((resolve,reject)=>{
 const frame=document.createElement('iframe');frame.title='Diagram renderer';frame.setAttribute('aria-hidden','true');frame.tabIndex=-1;
 frame.style.cssText='position:fixed;left:-10000px;top:0;width:920px;height:800px;visibility:hidden;pointer-events:none;border:0';
-frame.onload=()=>{try{const context=frame.contentWindow,script=context.document.createElement('script');script.nonce=document.querySelector('meta[name=mdvu-script-nonce]').content;script.textContent=source;context.document.head.append(script);script.remove();source='';if(!context.mermaid)throw new Error('Mermaid runtime failed to initialize');window.mermaid=context.mermaid;window['mermaid-zenuml']=context['mermaid-zenuml'];resolve();window.__mdvuRenderDiagrams?.()}catch(error){window.__mdvuMermaidError=String(error);reject(error)}};
+frame.onload=()=>{try{const context=frame.contentWindow,script=context.document.createElement('script');script.nonce=document.querySelector('meta[name=mdvu-script-nonce]').content;script.textContent=source;context.document.head.append(script);script.remove();source='';if(!context.mermaid)throw new Error('Mermaid runtime failed to initialize');window.mermaid=context.mermaid;resolve();window.__mdvuRenderDiagrams?.()}catch(error){window.__mdvuMermaidError=String(error);reject(error)}};
 frame.srcdoc='<!doctype html><html><head><style>body{margin:0;font:16px Arial,sans-serif}</style></head><body></body></html>';document.body.append(frame);
 });
 return window.__mdvuMermaidReady;
@@ -125,9 +132,38 @@ return window.__mdvuMermaidReady;
 const nativeDiagrams=()=>window.__mdvuNativeDiagramTransport;
 const diagramRequests=new Map,diagramSession=Math.random().toString(36).slice(2);
 window.__mdvuDiagramTimings=[];
-window.__mdvuDiagramResult=result=>{const request=diagramRequests.get(result.id);if(!request)return;diagramRequests.delete(result.id);window.__mdvuDiagramTimings.push({type:result.type,ms:result.ms});if(result.error)request.reject(new Error(result.error));else request.resolve(result.svg)};
-const renderNativeDiagram=(renderer,source,dark)=>new Promise((resolve,reject)=>{const id=diagramSession+String(++renderSeq);diagramRequests.set(id,{resolve,reject});nativeDiagrams().post({id,renderer,source,dark})});
-let renderSeq=0,mermaidInitialized=false,currentMermaidTheme=null,diagramObserver=null;
+window.__mdvuDiagramStats={count:0,totalMs:0,errors:0};
+window.__mdvuDiagramResult=result=>{
+  const request=diagramRequests.get(result.id);
+  if(!request)return;
+  diagramRequests.delete(result.id);
+  const timings=window.__mdvuDiagramTimings,stats=window.__mdvuDiagramStats;
+  stats.count++;
+  if(result.error)stats.errors++;
+  stats.totalMs+=Number(result.ms)||0;
+  if(!window.__mdvuProfileDiagrams&&timings.length>=128)timings.shift();
+  timings.push({type:result.type?.slice(0,128),ms:result.ms});
+  if(result.error)request.reject(new Error(result.error));
+  else request.resolve(result.svg);
+};
+let renderSeq=0,diagramObserver=null,renderGeneration=0;
+const renderNativeDiagram=async(renderer,source,dark)=>{
+  const generation=renderGeneration;
+  for(let attempt=0;generation===renderGeneration;attempt++){
+    try{
+      return await new Promise((resolve,reject)=>{
+        const id=diagramSession+String(++renderSeq);
+        diagramRequests.set(id,{resolve,reject});
+        try{nativeDiagrams().post({id,renderer,source,dark})}
+        catch(error){diagramRequests.delete(id);reject(error)}
+      });
+    }catch(error){
+      if(error.message!=='Diagram renderer busy'||attempt>=3)throw error;
+      await new Promise(resolve=>setTimeout(resolve,100*(2**attempt)));
+    }
+  }
+  throw new Error('Diagram cancelled');
+};
 const diagramStyle='<style>svg{max-width:100%;height:auto;background:transparent!important}.find-match{fill:#9b6400!important;text-decoration:underline}.find-current{fill:#c2410c!important}</style>';
 const diagramViewportMargin=400,diagramRetentionMargin=800;
 const diagramObserverOptions=margin=>({root:document.getElementById('mdvu-main-content'),rootMargin:margin+'px 0px'});
@@ -181,7 +217,7 @@ host.style.maxWidth=width?width[1]+'px':'';host.style.marginInline='auto';
 initDiagramVisibility();if(!diagramVisibilityObserver)mountDiagram(node);
 layoutObserver?.observe(host);diagramVisibilityObserver?.observe(node);diagramRetentionObserver?.observe(node);
 };
-const diagramQueue=[];let isProcessingQueue=false,lastReadingInput=-Infinity;
+const diagramQueue=new Set,visibleQueue=new Set;let isProcessingQueue=false,lastReadingInput=-Infinity;
 ['wheel','touchmove','keydown'].forEach(type=>window.addEventListener(type,event=>{if(event.isTrusted)lastReadingInput=performance.now()},{passive:true}));
 const cleanDiagramSource=(s,renderer)=>{
 let res=s.trim();
@@ -193,21 +229,7 @@ res=res
 }
 return res;
 };
-const ensureMermaidInit=async()=>{
-if(typeof mermaid==='undefined')return;
-const selected=document.documentElement.dataset.theme;
-const isDark=selected==='dark'||(selected==='system'&&matchMedia('(prefers-color-scheme:dark)').matches);
-const targetTheme=isDark?'dark':'default';
-if(mermaidInitialized&&currentMermaidTheme===targetTheme)return;
-if(window['mermaid-zenuml']&&!window.__zenumlRegistered){
-try{await mermaid.registerExternalDiagrams([window['mermaid-zenuml']]);window.__zenumlRegistered=true}
-catch(err){console.error('ZenUML registration error:',err)}
-}
-mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:1000000,maxEdges:10000,theme:targetTheme,themeVariables:{background:'transparent'},suppressErrorRendering:true});
-mermaidInitialized=true;
-currentMermaidTheme=targetTheme;
-};
-const postDiagramCache=(key,svg)=>{if(!key||!svg)return;if(window.webkit?.messageHandlers?.diagramCache)window.webkit.messageHandlers.diagramCache.postMessage({key,svg});if(window.ipc?.postMessage)window.ipc.postMessage('cache_diagram:'+JSON.stringify({key,svg}))};
+const postDiagramCache=(key,svg)=>{if(!key||!svg||svg.length>10000000||(svg.length>3333333&&new TextEncoder().encode(svg).length>10000000))return;if(window.webkit?.messageHandlers?.diagramCache)window.webkit.messageHandlers.diagramCache.postMessage({key,svg});if(window.ipc?.postMessage)window.ipc.postMessage('cache_diagram:'+JSON.stringify({key,svg}))};
 const renderSingleDiagram=async(node)=>{
 if(!node.isConnected||!node.classList.contains('diagram-pending')||node.__mdvuRendering)return;
 node.__mdvuRendering=true;
@@ -221,7 +243,7 @@ let svg;
 if(nativeDiagrams()){svg=await renderNativeDiagram(renderer,source,isDark)}
 else if(renderer==='mermaid'){
 if(typeof mermaid==='undefined'){delete node.__mdvuRendering;node.__mdvuQueued=false;return}
-await ensureMermaidInit();
+mermaid.mdvuInitialize(isDark);
 svg=(await mermaid.render(`mdvu-diagram-${++renderSeq}`,source)).svg;
 }else if(renderer==='plantuml'){
 if(typeof PlantUML==='undefined'||!PlantUML.renderToString){delete node.__mdvuRendering;node.__mdvuQueued=false;return}
@@ -252,23 +274,25 @@ const processQueue=async()=>{
 if(isProcessingQueue)return;
 isProcessingQueue=true;
 try{
-while(diagramQueue.length>0){
+while(visibleQueue.size||diagramQueue.size){
 while(performance.now()-lastReadingInput<120)await new Promise(r=>setTimeout(r,32));
-if(!diagramQueue.length)break;
-const visibleIdx=diagramQueue.length>1?diagramQueue.findIndex(n=>n.isConnected&&isElementInViewport(n,200)):0;
-const node=visibleIdx!==-1?diagramQueue.splice(visibleIdx,1)[0]:diagramQueue.shift();
+const queue=visibleQueue.size?visibleQueue:diagramQueue;
+if(!queue.size)break;
+const node=queue.values().next().value;
+queue.delete(node);
+diagramObserver?.unobserve(node);
 try{if(node?.isConnected&&node.classList.contains('diagram-pending'))await renderSingleDiagram(node)}
 finally{finishQueuedDiagram(node)}
 await new Promise(r=>setTimeout(r,0));
 }
 }finally{isProcessingQueue=false}
 };
-const enqueueDiagram=node=>{
+const enqueueDiagram=(node,priority=false)=>{
 if(!node.isConnected||!node.classList.contains('diagram-pending'))return Promise.resolve();
 if(node.__mdvuRenderPromise)return node.__mdvuRenderPromise;
 node.__mdvuQueued=true;
 const promise=node.__mdvuRenderPromise=new Promise(resolve=>node.__mdvuResolve=resolve);
-diagramQueue.push(node);
+(priority?visibleQueue:diagramQueue).add(node);
 processQueue();
 return promise;
 };
@@ -278,11 +302,15 @@ if(diagramObserver)return diagramObserver;
 diagramObserver=new IntersectionObserver((entries)=>{
 entries.forEach(entry=>{
 if(entry.isIntersecting){
-diagramObserver.unobserve(entry.target);
-enqueueDiagram(entry.target);
+const rect=entry.boundingClientRect,root=entry.rootBounds;
+const visible=!root||!rect||(rect.bottom>=root.top+diagramViewportMargin&&rect.top<=root.bottom-diagramViewportMargin);
+if(visible&&diagramQueue.delete(entry.target))visibleQueue.add(entry.target);
+enqueueDiagram(entry.target,visible);
+}else if(visibleQueue.delete(entry.target)){
+diagramQueue.add(entry.target);
 }
 });
-},diagramObserverOptions(diagramViewportMargin));
+},{...diagramObserverOptions(diagramViewportMargin),threshold:[0,0.5,1]});
 return diagramObserver;
 };
 const isRendererReady=r=>!!nativeDiagrams()||(r==='mermaid'&&typeof mermaid!=='undefined')||(r==='plantuml'&&typeof PlantUML!=='undefined'&&!!PlantUML.renderToString);
@@ -398,9 +426,8 @@ readingAnchor.restore=restore;requestAnimationFrame(schedule);
 window.__mdvuPreserveReadingAnchor=mutate=>{const token=window.__mdvuCaptureReadingAnchor();mutate();window.__mdvuRestoreReadingAnchor(token)};
 const scrollToReadingTarget=(target,offset)=>{revealCodeChunk(target);const token=window.__mdvuCaptureReadingAnchor(target,offset);target.scrollIntoView({block:offset===0?'start':'center',behavior:'instant'});window.__mdvuRestoreReadingAnchor(token)};
 window.__mdvuScrollToFragment=(id,push=true)=>{
-try{id=decodeURIComponent(id)}catch{}
 const compact=value=>value.replace(/-/g,'');
-const target=document.getElementById(id)||document.getElementsByName(id)[0]||
+const target=document.getElementById(id)||document.getElementsByName(id)[0]||document.getElementById(headingSlug(id))||
     [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].find(heading=>compact(heading.id)===compact(id));
 if(!target)return false;
 if(push&&window.webkit?.messageHandlers?.navigationHistory){
@@ -414,7 +441,7 @@ scrollToReadingTarget(target,0);
 return true;
 };
 document.addEventListener('click',event=>{const anchor=event.target.closest?.('a[href]'),href=anchor?.getAttribute('href');if(!href?.startsWith('#'))return;if(href==='#mdvu-toc-panel'&&anchor.closest('.toc-placeholder')){event.preventDefault();window.__mdvuToggleTOC();return}let id;try{id=decodeURIComponent(href.slice(1))}catch{id=href.slice(1)}if(window.__mdvuScrollToFragment(id)){event.preventDefault()}});
-let allMatches=[];let currentIndex=-1;
+let findResults=[],hitCount=0,currentIndex=-1;
 // Unicode 18 simple folding (C/S), generated by scripts/update-unicode-case-folding.py.
 /* Unicode case folding license (generated)
 UNICODE LICENSE V3
@@ -458,93 +485,177 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 */
 const findCaseClasses=" Aa Bb Cc Dd Ee Ff Gg Hh Ii Jj KkK Ll Mm Nn Oo Pp Qq Rr Ssſ Tt Uu Vv Ww Xx Yy Zz µΜμ Àà Áá Ââ Ãã Ää ÅåÅ Ææ Çç Èè Éé Êê Ëë Ìì Íí Îî Ïï Ðð Ññ Òò Óó Ôô Õõ Öö Øø Ùù Úú Ûû Üü Ýý Þþ ßẞ𝾕 ÿŸ Āā Ăă Ąą Ćć Ĉĉ Ċċ Čč Ďď Đđ Ēē Ĕĕ Ėė Ęę Ěě Ĝĝ Ğğ Ġġ Ģģ Ĥĥ Ħħ Ĩĩ Īī Ĭĭ Įį Ĳĳ Ĵĵ Ķķ Ĺĺ Ļļ Ľľ Ŀŀ Łł Ńń Ņņ Ňň Ŋŋ Ōō Ŏŏ Őő Œœ Ŕŕ Ŗŗ Řř Śś Ŝŝ Şş Šš Ţţ Ťť Ŧŧ Ũũ Ūū Ŭŭ Ůů Űű Ųų Ŵŵ Ŷŷ Źź Żż Žž ƀɃ Ɓɓ Ƃƃ Ƅƅ Ɔɔ Ƈƈ Ɖɖ Ɗɗ Ƌƌ Ǝǝ Əə Ɛɛ Ƒƒ Ɠɠ Ɣɣ ƕǶ Ɩɩ Ɨɨ Ƙƙ ƚȽ ƛꟜ Ɯɯ Ɲɲ ƞȠ Ɵɵ Ơơ Ƣƣ Ƥƥ Ʀʀ Ƨƨ Ʃʃ Ƭƭ Ʈʈ Ưư Ʊʊ Ʋʋ Ƴƴ Ƶƶ Ʒʒ Ƹƹ Ƽƽ ƿǷ Ǆǅǆ Ǉǈǉ Ǌǋǌ Ǎǎ Ǐǐ Ǒǒ Ǔǔ Ǖǖ Ǘǘ Ǚǚ Ǜǜ Ǟǟ Ǡǡ Ǣǣ Ǥǥ Ǧǧ Ǩǩ Ǫǫ Ǭǭ Ǯǯ Ǳǲǳ Ǵǵ Ǹǹ Ǻǻ Ǽǽ Ǿǿ Ȁȁ Ȃȃ Ȅȅ Ȇȇ Ȉȉ Ȋȋ Ȍȍ Ȏȏ Ȑȑ Ȓȓ Ȕȕ Ȗȗ Șș Țț Ȝȝ Ȟȟ Ȣȣ Ȥȥ Ȧȧ Ȩȩ Ȫȫ Ȭȭ Ȯȯ Ȱȱ Ȳȳ Ⱥⱥ Ȼȼ Ⱦⱦ ȿⱾ ɀⱿ Ɂɂ Ʉʉ Ʌʌ Ɇɇ Ɉɉ Ɋɋ Ɍɍ Ɏɏ ɐⱯ ɑⱭ ɒⱰ ɜꞫ ɡꞬ ɤꟋ ɥꞍ ɦꞪ ɪꞮ ɫⱢ ɬꞭ ɱⱮ ɷ꟝ ɼ꟢ ɽⱤ ʂꟅ ʇꞱ ʝꞲ ʞꞰ ͅΙιι Ͱͱ Ͳͳ Ͷͷ ͻϽ ͼϾ ͽϿ Ϳϳ Άά Έέ Ήή Ίί Όό Ύύ Ώώ ΐΐ Αα Ββϐ Γγ Δδ Εεϵ Ζζ Ηη Θθϑϴ Κκϰ Λλ Νν Ξξ Οο Ππϖ Ρρϱ Σςσ Ττ Υυ Φφϕ Χχ Ψψ ΩωΩ Ϊϊ Ϋϋ ΰΰ Ϗϗ Ϙϙ Ϛϛ Ϝϝ Ϟϟ Ϡϡ Ϣϣ Ϥϥ Ϧϧ Ϩϩ Ϫϫ Ϭϭ Ϯϯ ϲϹ Ϸϸ Ϻϻ Ѐѐ Ёё Ђђ Ѓѓ Єє Ѕѕ Іі Її Јј Љљ Њњ Ћћ Ќќ Ѝѝ Ўў Џџ Аа Бб Ввᲀ Гг Ддᲁ Ее Жж Зз Ии Йй Кк Лл Мм Нн Ооᲂ Пп Рр Ссᲃ Ттᲄᲅ Уу Фф Хх Цц Чч Шш Щщ Ъъᲆ Ыы Ьь Ээ Юю Яя Ѡѡ Ѣѣᲇ Ѥѥ Ѧѧ Ѩѩ Ѫѫ Ѭѭ Ѯѯ Ѱѱ Ѳѳ Ѵѵ Ѷѷ Ѹѹ Ѻѻ Ѽѽ Ѿѿ Ҁҁ Ҋҋ Ҍҍ Ҏҏ Ґґ Ғғ Ҕҕ Җҗ Ҙҙ Ққ Ҝҝ Ҟҟ Ҡҡ Ңң Ҥҥ Ҧҧ Ҩҩ Ҫҫ Ҭҭ Үү Ұұ Ҳҳ Ҵҵ Ҷҷ Ҹҹ Һһ Ҽҽ Ҿҿ Ӏӏ Ӂӂ Ӄӄ Ӆӆ Ӈӈ Ӊӊ Ӌӌ Ӎӎ Ӑӑ Ӓӓ Ӕӕ Ӗӗ Әә Ӛӛ Ӝӝ Ӟӟ Ӡӡ Ӣӣ Ӥӥ Ӧӧ Өө Ӫӫ Ӭӭ Ӯӯ Ӱӱ Ӳӳ Ӵӵ Ӷӷ Ӹӹ Ӻӻ Ӽӽ Ӿӿ Ԁԁ Ԃԃ Ԅԅ Ԇԇ Ԉԉ Ԋԋ Ԍԍ Ԏԏ Ԑԑ Ԓԓ Ԕԕ Ԗԗ Ԙԙ Ԛԛ Ԝԝ Ԟԟ Ԡԡ Ԣԣ Ԥԥ Ԧԧ Ԩԩ Ԫԫ Ԭԭ Ԯԯ Աա Բբ Գգ Դդ Եե Զզ Էէ Ըը Թթ Ժժ Իի Լլ Խխ Ծծ Կկ Հհ Ձձ Ղղ Ճճ Մմ Յյ Նն Շշ Ոո Չչ Պպ Ջջ Ռռ Սս Վվ Տտ Րր Ցց Ււ Փփ Քք Օօ Ֆֆ Ⴀⴀ Ⴁⴁ Ⴂⴂ Ⴃⴃ Ⴄⴄ Ⴅⴅ Ⴆⴆ Ⴇⴇ Ⴈⴈ Ⴉⴉ Ⴊⴊ Ⴋⴋ Ⴌⴌ Ⴍⴍ Ⴎⴎ Ⴏⴏ Ⴐⴐ Ⴑⴑ Ⴒⴒ Ⴓⴓ Ⴔⴔ Ⴕⴕ Ⴖⴖ Ⴗⴗ Ⴘⴘ Ⴙⴙ Ⴚⴚ Ⴛⴛ Ⴜⴜ Ⴝⴝ Ⴞⴞ Ⴟⴟ Ⴠⴠ Ⴡⴡ Ⴢⴢ Ⴣⴣ Ⴤⴤ Ⴥⴥ Ⴧⴧ Ⴭⴭ აᲐ ბᲑ გᲒ დᲓ ეᲔ ვᲕ ზᲖ თᲗ იᲘ კᲙ ლᲚ მᲛ ნᲜ ოᲝ პᲞ ჟᲟ რᲠ სᲡ ტᲢ უᲣ ფᲤ ქᲥ ღᲦ ყᲧ შᲨ ჩᲩ ცᲪ ძᲫ წᲬ ჭᲭ ხᲮ ჯᲯ ჰᲰ ჱᲱ ჲᲲ ჳᲳ ჴᲴ ჵᲵ ჶᲶ ჷᲷ ჸᲸ ჹᲹ ჺᲺ ჽᲽ ჾᲾ ჿᲿ Ꭰꭰ Ꭱꭱ Ꭲꭲ Ꭳꭳ Ꭴꭴ Ꭵꭵ Ꭶꭶ Ꭷꭷ Ꭸꭸ Ꭹꭹ Ꭺꭺ Ꭻꭻ Ꭼꭼ Ꭽꭽ Ꭾꭾ Ꭿꭿ Ꮀꮀ Ꮁꮁ Ꮂꮂ Ꮃꮃ Ꮄꮄ Ꮅꮅ Ꮆꮆ Ꮇꮇ Ꮈꮈ Ꮉꮉ Ꮊꮊ Ꮋꮋ Ꮌꮌ Ꮍꮍ Ꮎꮎ Ꮏꮏ Ꮐꮐ Ꮑꮑ Ꮒꮒ Ꮓꮓ Ꮔꮔ Ꮕꮕ Ꮖꮖ Ꮗꮗ Ꮘꮘ Ꮙꮙ Ꮚꮚ Ꮛꮛ Ꮜꮜ Ꮝꮝ Ꮞꮞ Ꮟꮟ Ꮠꮠ Ꮡꮡ Ꮢꮢ Ꮣꮣ Ꮤꮤ Ꮥꮥ Ꮦꮦ Ꮧꮧ Ꮨꮨ Ꮩꮩ Ꮪꮪ Ꮫꮫ Ꮬꮬ Ꮭꮭ Ꮮꮮ Ꮯꮯ Ꮰꮰ Ꮱꮱ Ꮲꮲ Ꮳꮳ Ꮴꮴ Ꮵꮵ Ꮶꮶ Ꮷꮷ Ꮸꮸ Ꮹꮹ Ꮺꮺ Ꮻꮻ Ꮼꮼ Ꮽꮽ Ꮾꮾ Ꮿꮿ Ᏸᏸ Ᏹᏹ Ᏺᏺ Ᏻᏻ Ᏼᏼ Ᏽᏽ ᲈꙊꙋ Ᲊᲊ ᵹꝽ ᵽⱣ ᶎꟆ Ḁḁ Ḃḃ Ḅḅ Ḇḇ Ḉḉ Ḋḋ Ḍḍ Ḏḏ Ḑḑ Ḓḓ Ḕḕ Ḗḗ Ḙḙ Ḛḛ Ḝḝ Ḟḟ Ḡḡ Ḣḣ Ḥḥ Ḧḧ Ḩḩ Ḫḫ Ḭḭ Ḯḯ Ḱḱ Ḳḳ Ḵḵ Ḷḷ Ḹḹ Ḻḻ Ḽḽ Ḿḿ Ṁṁ Ṃṃ Ṅṅ Ṇṇ Ṉṉ Ṋṋ Ṍṍ Ṏṏ Ṑṑ Ṓṓ Ṕṕ Ṗṗ Ṙṙ Ṛṛ Ṝṝ Ṟṟ Ṡṡẛ Ṣṣ Ṥṥ Ṧṧ Ṩṩ Ṫṫ Ṭṭ Ṯṯ Ṱṱ Ṳṳ Ṵṵ Ṷṷ Ṹṹ Ṻṻ Ṽṽ Ṿṿ Ẁẁ Ẃẃ Ẅẅ Ẇẇ Ẉẉ Ẋẋ Ẍẍ Ẏẏ Ẑẑ Ẓẓ Ẕẕ Ạạ Ảả Ấấ Ầầ Ẩẩ Ẫẫ Ậậ Ắắ Ằằ Ẳẳ Ẵẵ Ặặ Ẹẹ Ẻẻ Ẽẽ Ếế Ềề Ểể Ễễ Ệệ Ỉỉ Ịị Ọọ Ỏỏ Ốố Ồồ Ổổ Ỗỗ Ộộ Ớớ Ờờ Ởở Ỡỡ Ợợ Ụụ Ủủ Ứứ Ừừ Ửử Ữữ Ựự Ỳỳ Ỵỵ Ỷỷ Ỹỹ Ỻỻ Ỽỽ Ỿỿ ἀἈ ἁἉ ἂἊ ἃἋ ἄἌ ἅἍ ἆἎ ἇἏ ἐἘ ἑἙ ἒἚ ἓἛ ἔἜ ἕἝ ἠἨ ἡἩ ἢἪ ἣἫ ἤἬ ἥἭ ἦἮ ἧἯ ἰἸ ἱἹ ἲἺ ἳἻ ἴἼ ἵἽ ἶἾ ἷἿ ὀὈ ὁὉ ὂὊ ὃὋ ὄὌ ὅὍ ὑὙ ὓὛ ὕὝ ὗὟ ὠὨ ὡὩ ὢὪ ὣὫ ὤὬ ὥὭ ὦὮ ὧὯ ὰᾺ άΆ ὲῈ έΈ ὴῊ ήΉ ὶῚ ίΊ ὸῸ όΌ ὺῪ ύΎ ὼῺ ώΏ ᾀᾈ ᾁᾉ ᾂᾊ ᾃᾋ ᾄᾌ ᾅᾍ ᾆᾎ ᾇᾏ ᾐᾘ ᾑᾙ ᾒᾚ ᾓᾛ ᾔᾜ ᾕᾝ ᾖᾞ ᾗᾟ ᾠᾨ ᾡᾩ ᾢᾪ ᾣᾫ ᾤᾬ ᾥᾭ ᾦᾮ ᾧᾯ ᾰᾸ ᾱᾹ ᾳᾼ ῃῌ ῐῘ ῑῙ ῠῨ ῡῩ ῥῬ ῳῼ Ⅎⅎ Ⅰⅰ Ⅱⅱ Ⅲⅲ Ⅳⅳ Ⅴⅴ Ⅵⅵ Ⅶⅶ Ⅷⅷ Ⅸⅸ Ⅹⅹ Ⅺⅺ Ⅻⅻ Ⅼⅼ Ⅽⅽ Ⅾⅾ Ⅿⅿ Ↄↄ Ⓐⓐ Ⓑⓑ Ⓒⓒ Ⓓⓓ Ⓔⓔ Ⓕⓕ Ⓖⓖ Ⓗⓗ Ⓘⓘ Ⓙⓙ Ⓚⓚ Ⓛⓛ Ⓜⓜ Ⓝⓝ Ⓞⓞ Ⓟⓟ Ⓠⓠ Ⓡⓡ Ⓢⓢ Ⓣⓣ Ⓤⓤ Ⓥⓥ Ⓦⓦ Ⓧⓧ Ⓨⓨ Ⓩⓩ Ⰰⰰ Ⰱⰱ Ⰲⰲ Ⰳⰳ Ⰴⰴ Ⰵⰵ Ⰶⰶ Ⰷⰷ Ⰸⰸ Ⰹⰹ Ⰺⰺ Ⰻⰻ Ⰼⰼ Ⰽⰽ Ⰾⰾ Ⰿⰿ Ⱀⱀ Ⱁⱁ Ⱂⱂ Ⱃⱃ Ⱄⱄ Ⱅⱅ Ⱆⱆ Ⱇⱇ Ⱈⱈ Ⱉⱉ Ⱊⱊ Ⱋⱋ Ⱌⱌ Ⱍⱍ Ⱎⱎ Ⱏⱏ Ⱐⱐ Ⱑⱑ Ⱒⱒ Ⱓⱓ Ⱔⱔ Ⱕⱕ Ⱖⱖ Ⱗⱗ Ⱘⱘ Ⱙⱙ Ⱚⱚ Ⱛⱛ Ⱜⱜ Ⱝⱝ Ⱞⱞ Ⱟⱟ Ⱡⱡ Ⱨⱨ Ⱪⱪ Ⱬⱬ Ⱳⱳ Ⱶⱶ Ⲁⲁ Ⲃⲃ Ⲅⲅ Ⲇⲇ Ⲉⲉ Ⲋⲋ Ⲍⲍ Ⲏⲏ Ⲑⲑ Ⲓⲓ Ⲕⲕ Ⲗⲗ Ⲙⲙ Ⲛⲛ Ⲝⲝ Ⲟⲟ Ⲡⲡ Ⲣⲣ Ⲥⲥ Ⲧⲧ Ⲩⲩ Ⲫⲫ Ⲭⲭ Ⲯⲯ Ⲱⲱ Ⲳⲳ Ⲵⲵ Ⲷⲷ Ⲹⲹ Ⲻⲻ Ⲽⲽ Ⲿⲿ Ⳁⳁ Ⳃⳃ Ⳅⳅ Ⳇⳇ Ⳉⳉ Ⳋⳋ Ⳍⳍ Ⳏⳏ Ⳑⳑ Ⳓⳓ Ⳕⳕ Ⳗⳗ Ⳙⳙ Ⳛⳛ Ⳝⳝ Ⳟⳟ Ⳡⳡ Ⳣⳣ Ⳬⳬ Ⳮⳮ Ⳳⳳ Ꙁꙁ Ꙃꙃ Ꙅꙅ Ꙇꙇ Ꙉꙉ Ꙍꙍ Ꙏꙏ Ꙑꙑ Ꙓꙓ Ꙕꙕ Ꙗꙗ Ꙙꙙ Ꙛꙛ Ꙝꙝ Ꙟꙟ Ꙡꙡ Ꙣꙣ Ꙥꙥ Ꙧꙧ Ꙩꙩ Ꙫꙫ Ꙭꙭ Ꚁꚁ Ꚃꚃ Ꚅꚅ Ꚇꚇ Ꚉꚉ Ꚋꚋ Ꚍꚍ Ꚏꚏ Ꚑꚑ Ꚓꚓ Ꚕꚕ Ꚗꚗ Ꚙꚙ Ꚛꚛ Ꜣꜣ Ꜥꜥ Ꜧꜧ Ꜩꜩ Ꜫꜫ Ꜭꜭ Ꜯꜯ Ꜳꜳ Ꜵꜵ Ꜷꜷ Ꜹꜹ Ꜻꜻ Ꜽꜽ Ꜿꜿ Ꝁꝁ Ꝃꝃ Ꝅꝅ Ꝇꝇ Ꝉꝉ Ꝋꝋ Ꝍꝍ Ꝏꝏ Ꝑꝑ Ꝓꝓ Ꝕꝕ Ꝗꝗ Ꝙꝙ Ꝛꝛ Ꝝꝝ Ꝟꝟ Ꝡꝡ Ꝣꝣ Ꝥꝥ Ꝧꝧ Ꝩꝩ Ꝫꝫ Ꝭꝭ Ꝯꝯ Ꝺꝺ Ꝼꝼ Ꝿꝿ Ꞁꞁ Ꞃꞃ Ꞅꞅ Ꞇꞇ Ꞌꞌ Ꞑꞑ Ꞓꞓ ꞔꟄ Ꞗꞗ Ꞙꞙ Ꞛꞛ Ꞝꞝ Ꞟꞟ Ꞡꞡ Ꞣꞣ Ꞥꞥ Ꞧꞧ Ꞩꞩ Ꭓꭓ Ꞵꞵ Ꞷꞷ Ꞹꞹ Ꞻꞻ Ꞽꞽ Ꞿꞿ Ꟁꟁ Ꟃꟃ Ꟈꟈ Ꟊꟊ Ꟍꟍ ꟎꟏ Ꟑꟑ ꟒ꟓ ꟔ꟕ Ꟗꟗ Ꟙꟙ Ꟛꟛ Ꟶꟶ ꭋ꭬ ꭌ꭭ ﬅﬆ Ａａ Ｂｂ Ｃｃ Ｄｄ Ｅｅ Ｆｆ Ｇｇ Ｈｈ Ｉｉ Ｊｊ Ｋｋ Ｌｌ Ｍｍ Ｎｎ Ｏｏ Ｐｐ Ｑｑ Ｒｒ Ｓｓ Ｔｔ Ｕｕ Ｖｖ Ｗｗ Ｘｘ Ｙｙ Ｚｚ 𐐀𐐨 𐐁𐐩 𐐂𐐪 𐐃𐐫 𐐄𐐬 𐐅𐐭 𐐆𐐮 𐐇𐐯 𐐈𐐰 𐐉𐐱 𐐊𐐲 𐐋𐐳 𐐌𐐴 𐐍𐐵 𐐎𐐶 𐐏𐐷 𐐐𐐸 𐐑𐐹 𐐒𐐺 𐐓𐐻 𐐔𐐼 𐐕𐐽 𐐖𐐾 𐐗𐐿 𐐘𐑀 𐐙𐑁 𐐚𐑂 𐐛𐑃 𐐜𐑄 𐐝𐑅 𐐞𐑆 𐐟𐑇 𐐠𐑈 𐐡𐑉 𐐢𐑊 𐐣𐑋 𐐤𐑌 𐐥𐑍 𐐦𐑎 𐐧𐑏 𐒰𐓘 𐒱𐓙 𐒲𐓚 𐒳𐓛 𐒴𐓜 𐒵𐓝 𐒶𐓞 𐒷𐓟 𐒸𐓠 𐒹𐓡 𐒺𐓢 𐒻𐓣 𐒼𐓤 𐒽𐓥 𐒾𐓦 𐒿𐓧 𐓀𐓨 𐓁𐓩 𐓂𐓪 𐓃𐓫 𐓄𐓬 𐓅𐓭 𐓆𐓮 𐓇𐓯 𐓈𐓰 𐓉𐓱 𐓊𐓲 𐓋𐓳 𐓌𐓴 𐓍𐓵 𐓎𐓶 𐓏𐓷 𐓐𐓸 𐓑𐓹 𐓒𐓺 𐓓𐓻 𐕰𐖗 𐕱𐖘 𐕲𐖙 𐕳𐖚 𐕴𐖛 𐕵𐖜 𐕶𐖝 𐕷𐖞 𐕸𐖟 𐕹𐖠 𐕺𐖡 𐕼𐖣 𐕽𐖤 𐕾𐖥 𐕿𐖦 𐖀𐖧 𐖁𐖨 𐖂𐖩 𐖃𐖪 𐖄𐖫 𐖅𐖬 𐖆𐖭 𐖇𐖮 𐖈𐖯 𐖉𐖰 𐖊𐖱 𐖌𐖳 𐖍𐖴 𐖎𐖵 𐖏𐖶 𐖐𐖷 𐖑𐖸 𐖒𐖹 𐖔𐖻 𐖕𐖼 𐲀𐳀 𐲁𐳁 𐲂𐳂 𐲃𐳃 𐲄𐳄 𐲅𐳅 𐲆𐳆 𐲇𐳇 𐲈𐳈 𐲉𐳉 𐲊𐳊 𐲋𐳋 𐲌𐳌 𐲍𐳍 𐲎𐳎 𐲏𐳏 𐲐𐳐 𐲑𐳑 𐲒𐳒 𐲓𐳓 𐲔𐳔 𐲕𐳕 𐲖𐳖 𐲗𐳗 𐲘𐳘 𐲙𐳙 𐲚𐳚 𐲛𐳛 𐲜𐳜 𐲝𐳝 𐲞𐳞 𐲟𐳟 𐲠𐳠 𐲡𐳡 𐲢𐳢 𐲣𐳣 𐲤𐳤 𐲥𐳥 𐲦𐳦 𐲧𐳧 𐲨𐳨 𐲩𐳩 𐲪𐳪 𐲫𐳫 𐲬𐳬 𐲭𐳭 𐲮𐳮 𐲯𐳯 𐲰𐳰 𐲱𐳱 𐲲𐳲 𐵐𐵰 𐵑𐵱 𐵒𐵲 𐵓𐵳 𐵔𐵴 𐵕𐵵 𐵖𐵶 𐵗𐵷 𐵘𐵸 𐵙𐵹 𐵚𐵺 𐵛𐵻 𐵜𐵼 𐵝𐵽 𐵞𐵾 𐵟𐵿 𐵠𐶀 𐵡𐶁 𐵢𐶂 𐵣𐶃 𐵤𐶄 𐵥𐶅 𑢠𑣀 𑢡𑣁 𑢢𑣂 𑢣𑣃 𑢤𑣄 𑢥𑣅 𑢦𑣆 𑢧𑣇 𑢨𑣈 𑢩𑣉 𑢪𑣊 𑢫𑣋 𑢬𑣌 𑢭𑣍 𑢮𑣎 𑢯𑣏 𑢰𑣐 𑢱𑣑 𑢲𑣒 𑢳𑣓 𑢴𑣔 𑢵𑣕 𑢶𑣖 𑢷𑣗 𑢸𑣘 𑢹𑣙 𑢺𑣚 𑢻𑣛 𑢼𑣜 𑢽𑣝 𑢾𑣞 𑢿𑣟 𖹀𖹠 𖹁𖹡 𖹂𖹢 𖹃𖹣 𖹄𖹤 𖹅𖹥 𖹆𖹦 𖹇𖹧 𖹈𖹨 𖹉𖹩 𖹊𖹪 𖹋𖹫 𖹌𖹬 𖹍𖹭 𖹎𖹮 𖹏𖹯 𖹐𖹰 𖹑𖹱 𖹒𖹲 𖹓𖹳 𖹔𖹴 𖹕𖹵 𖹖𖹶 𖹗𖹷 𖹘𖹸 𖹙𖹹 𖹚𖹺 𖹛𖹻 𖹜𖹼 𖹝𖹽 𖹞𖹾 𖹟𖹿 𖺠𖺻 𖺡𖺼 𖺢𖺽 𖺣𖺾 𖺤𖺿 𖺥𖻀 𖺦𖻁 𖺧𖻂 𖺨𖻃 𖺩𖻄 𖺪𖻅 𖺫𖻆 𖺬𖻇 𖺭𖻈 𖺮𖻉 𖺯𖻊 𖺰𖻋 𖺱𖻌 𖺲𖻍 𖺳𖻎 𖺴𖻏 𖺵𖻐 𖺶𖻑 𖺷𖻒 𖺸𖻓 𝽀𝽁 𝽈𝽉 𝽊𝽋 𝽍𝽎 𝽑𝽒 𝽨𝽩 𝽪𝽫 𝽬𝽭 𝽮𝽯 𝽲𝽳 𝽴𝽵 𝽶𝽷 𝽸𝽹 𝽺𝽻 𝽼𝽽 𝽾𝽿 𞤀𞤢 𞤁𞤣 𞤂𞤤 𞤃𞤥 𞤄𞤦 𞤅𞤧 𞤆𞤨 𞤇𞤩 𞤈𞤪 𞤉𞤫 𞤊𞤬 𞤋𞤭 𞤌𞤮 𞤍𞤯 𞤎𞤰 𞤏𞤱 𞤐𞤲 𞤑𞤳 𞤒𞤴 𞤓𞤵 𞤔𞤶 𞤕𞤷 𞤖𞤸 𞤗𞤹 𞤘𞤺 𞤙𞤻 𞤚𞤼 𞤛𞤽 𞤜𞤾 𞤝𞤿 𞤞𞥀 𞤟𞥁 𞤠𞥂 𞤡𞥃 ";
-const literalFindPattern=q=>[...q].map(c=>{
-const index=c===' '||/[\uD800-\uDFFF]/u.test(c)?-1:findCaseClasses.indexOf(c);
-return index<0?c.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'):'(?:'+[...findCaseClasses.slice(findCaseClasses.lastIndexOf(' ',index)+1,findCaseClasses.indexOf(' ',index))].join('|')+')';
-}).join('');
-const clearFind=()=>{
-cancelReadingAnchor();
-const parents=new Set;
-for(const group of allMatches)for(const m of group){parents.add(m.parentNode);m.replaceWith(...m.childNodes)}
-parents.forEach(p=>p?.normalize());
-allMatches=[];currentIndex=-1;
-document.querySelectorAll('figure.diagram-rendered').forEach(node=>{const record=diagramSVGs.get(node);if(record){record.findActive=false;if(!isElementInViewport(node,diagramRetentionMargin))unmountDiagram(node)}});
+// WebKit can miss /iu matches on long UTF-16 strings. Expand the query only.
+let folds;
+const literalFindPattern=q=>{
+  if(!folds){
+    folds=new Map;
+    for(const group of findCaseClasses.split(' ')){
+      if(!group)continue;
+      const pattern='(?:'+[...group].join('|')+')';
+      for(const c of group)folds.set(c,pattern);
+    }
+  }
+  return [...q].map(c=>folds.get(c)||c.replace(/[.*+?^$()|[\]\\{}]/g,'\\$&')).join('');
 };
-const searchFind=q=>{
-clearFind();
-if(!q||!q.trim())return{count:0,current:0};
-const article=document.querySelector('article')||document.body;
-// Only materialize offscreen diagrams which can contain this query. Searching
-// labels must not retain every SVG DOM in a long document.
-// macOS 15 WebKit skips matches with /iu on long UTF-16 strings. Expand only
-// the query's code-point alternatives into literal UTF-16 sequences. This keeps
-// original document offsets without copies or browser-dependent case folding.
-const pattern=new RegExp(literalFindPattern(q),'g'),decode=document.createElement('textarea');
-article.querySelectorAll('figure.diagram-rendered').forEach(node=>{
-const record=diagramSVGs.get(node);if(!record)return;
-if(record.text===undefined){decode.innerHTML=record.svg.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,'').replace(/<[^>]*>/g,' ');record.text=decode.value}
-pattern.lastIndex=0;if(pattern.test(record.text)){record.findActive=true;mountDiagram(node)}
-});
-// Index contiguous inline text within a block. Each hit may own several
-// marks, so formatting, links and listeners survive both search and clear.
-const groups=[];
-const collect=root=>{
-const walker=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
-let node,block=null;
-while(node=walker.nextNode()){
-if(node.nodeType===Node.ELEMENT_NODE){
-if(node.shadowRoot){block=null;collect(node.shadowRoot)}
-if(node.matches('br,hr,img'))block=null;
-continue;
-}
-const p=node.parentElement;
-if(!p||p.closest('script,style,.find-match,.heading-anchor,.diagram-pending,.diagram-error')){block=null;continue}
-const parent=p.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,div,section,summary,pre,blockquote,text')||p;
-if(block!==parent){block=parent;groups.push([])}
-groups[groups.length-1].push(node);
-}
+
+// Store text runs only once per article. The original Text objects are put
+// back on clear, so repeated queries never normalize the entire document.
+let findIndex,findRoot,activeFigure;
+const resetFindIndex=()=>{
+  findObserver.disconnect();
+  findIndex=findRoot=null;
 };
-collect(article);
-for(const nodes of groups){
-const text=nodes.length===1?nodes[0].data:nodes.map(n=>n.data).join('');
-pattern.lastIndex=0;
-let hit=pattern.exec(text),offset=0,marks;
-if(!hit)continue;
-for(const node of nodes){
-if(!hit)break;
-const end=offset+node.length;
-if(hit.index<end&&node.length){
-const frag=document.createDocumentFragment();
-let last=0;
-while(hit&&hit.index<end){
-const start=Math.max(hit.index-offset,0),limit=Math.min(hit.index+hit[0].length,end)-offset;
-if(start>last)frag.append(node.data.slice(last,start));
-const mark=node.parentElement.namespaceURI==='http://www.w3.org/2000/svg'?document.createElementNS('http://www.w3.org/2000/svg','tspan'):document.createElement('mark');
-mark.setAttribute('class','find-match');
-mark.textContent=node.data.slice(start,limit);
-frag.append(mark);
-if(hit.index>=offset){marks=[];allMatches.push(marks)}
-marks.push(mark);
-last=limit;
-if(hit.index+hit[0].length>end)break;
-hit=pattern.exec(text);
+const findObserver=new MutationObserver(resetFindIndex);
+function collectRuns(root,visitDiagram){
+  const groups=[];
+  const walker=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
+  let node,block=null;
+  while(node=walker.nextNode()){
+    if(node.nodeType===Node.ELEMENT_NODE){
+      if(visitDiagram&&node.matches('figure.diagram-rendered')){
+        block=null;
+        visitDiagram(node,groups);
+      }
+      if(node.matches('br,hr,img'))block=null;
+      continue;
+    }
+    const p=node.parentElement;
+    if(!p||p.closest('script,style,.heading-anchor,.diagram-pending,.diagram-error')){block=null;continue}
+    const parent=p.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,div,section,summary,pre,blockquote,text')||p;
+    if(block!==parent){block=parent;groups.push({nodes:[],text:''})}
+    const group=groups.at(-1);
+    group.nodes.push(node);
+    group.text+=node.data;
+  }
+  return groups;
 }
-if(last<node.length)frag.append(node.data.slice(last));
-node.replaceWith(frag);
+function indexArticle(article){
+  if(findRoot===article&&findIndex&&!findObserver.takeRecords().length)return findIndex;
+  resetFindIndex();
+  findRoot=article;
+  const template=document.createElement('template');
+  findIndex=collectRuns(article,(figure,groups)=>{
+    const record=diagramSVGs.get(figure);
+    if(!record)return;
+    if(!record.labels){
+      // Detached SVGs contribute searchable strings without retaining their DOM.
+      template.innerHTML=record.svg;
+      record.labels=collectRuns(template.content).map(group=>group.text);
+    }
+    record.labels.forEach((text,index)=>groups.push({figure,text,index}));
+  });
+  findObserver.observe(article,{subtree:true,childList:true,characterData:true});
+  return findIndex;
 }
-offset=end;
+const restoredNodes=[];
+function removeMarks(){
+  if(findObserver.takeRecords().length)resetFindIndex();
+  for(const [original,parts] of restoredNodes){
+    if(parts[0].parentNode)parts[0].replaceWith(original);
+    for(let i=1;i<parts.length;i++)parts[i].remove();
+  }
+  restoredNodes.length=0;
+  findObserver.takeRecords();
+  if(activeFigure){
+    const record=diagramSVGs.get(activeFigure);
+    if(record)record.findActive=false;
+    if(activeFigure.isConnected&&!isElementInViewport(activeFigure,diagramRetentionMargin))unmountDiagram(activeFigure);
+    activeFigure=null;
+  }
 }
+function clearFind(){
+  cancelReadingAnchor();
+  removeMarks();
+  findResults=[];hitCount=0;currentIndex=-1;
 }
-return stepFind(1);
-};
-const stepFind=delta=>{
-if(!allMatches.length)return{count:0,current:0};
-allMatches[currentIndex]?.forEach(m=>m.classList.remove('find-current'));
-currentIndex=(currentIndex+delta+allMatches.length)%allMatches.length;
-allMatches[currentIndex].forEach(m=>m.classList.add('find-current'));
-scrollToReadingTarget(allMatches[currentIndex][0],.5);
-return{count:allMatches.length,current:currentIndex+1};
-};
+function searchFind(q){
+  clearFind();
+  if(!q||!q.trim())return{count:0,current:0};
+  const pattern=new RegExp(literalFindPattern(q),'g');
+  for(const group of indexArticle(document.querySelector('article')||document.body)){
+    pattern.lastIndex=0;
+    let hit=pattern.exec(group.text);
+    if(!hit)continue;
+    const offsets=[],start=hitCount;
+    do{
+      offsets.push(hit.index,hit.index+hit[0].length);
+      hitCount++;
+    }while(hit=pattern.exec(group.text));
+    findResults.push({group,offsets,start,end:hitCount});
+  }
+  return stepFind(1);
+}
+// A single long, mixed-script text node makes layout during scrollIntoView
+// expensive. Split only the temporary text around matches, never a surrogate pair.
+function appendFindText(fragment,text,start,end){
+  while(start<end){
+    let stop=Math.min(start+2048,end);
+    if(stop<end&&text.codePointAt(stop-1)>0xffff)stop--;
+    fragment.append(text.slice(start,stop));
+    start=stop;
+  }
+}
+function highlightRun(result,nodes,from,to){
+  let offset=0,firstCurrent;
+  const {start,offsets}=result;
+  let i=Math.max(0,from-start)*2;
+  for(const node of nodes){
+    if(i>=offsets.length||start+i/2>=to)break;
+    const end=offset+node.length;
+    if(node.length&&offsets[i]<end&&node.isConnected){
+      const frag=document.createDocumentFragment();
+      let last=0;
+      while(i<offsets.length&&offsets[i]<end&&start+i/2<to){
+        const left=Math.max(offsets[i]-offset,0),right=Math.min(offsets[i+1],end)-offset;
+        if(left>last)appendFindText(frag,node.data,last,left);
+        const svg=node.parentElement.namespaceURI==='http://www.w3.org/2000/svg';
+        const mark=svg?document.createElementNS('http://www.w3.org/2000/svg','tspan'):document.createElement('mark');
+        const current=start+i/2===currentIndex;
+        mark.setAttribute('class',current?'find-match find-current':'find-match');
+        if(current)firstCurrent??=mark;
+        mark.textContent=node.data.slice(left,right);
+        frag.append(mark);
+        last=right;
+        if(offsets[i+1]>end)break;
+        i+=2;
+      }
+      if(last<node.length)appendFindText(frag,node.data,last,node.length);
+      restoredNodes.push([node,[...frag.childNodes]]);
+      node.replaceWith(frag);
+    }
+    offset=end;
+  }
+  return firstCurrent;
+}
+function stepFind(delta){
+  if(!hitCount)return{count:0,current:0};
+  removeMarks();
+  currentIndex=(currentIndex+delta+hitCount)%hitCount;
+  const from=Math.max(0,currentIndex-64),to=from+128;
+  let low=0,high=findResults.length;
+  while(low<high){
+    const mid=(low+high)>>>1;
+    if(findResults[mid].end<=from)low=mid+1;else high=mid;
+  }
+  let target,labels;
+  for(let i=low;i<findResults.length&&findResults[i].start<to;i++){
+    const result=findResults[i],{group}=result;
+    let nodes=group.nodes;
+    if(group.figure){
+      if(currentIndex<result.start||currentIndex>=result.end)continue;
+      activeFigure=group.figure;
+      diagramSVGs.get(activeFigure).findActive=true;
+      mountDiagram(activeFigure);
+      labels=collectRuns(activeFigure.querySelector('.diagram-content').shadowRoot);
+      nodes=labels[group.index]?.nodes||[];
+    }
+    target=highlightRun(result,nodes,from,to)||target;
+  }
+  findObserver.takeRecords();
+  if(target)scrollToReadingTarget(target,.5);
+  return{count:hitCount,current:currentIndex+1};
+}
 window.__mdvuFind={search:searchFind,next:()=>stepFind(1),previous:()=>stepFind(-1),clear:clearFind};
 window.__mdvuToggleTOC=()=>{
 let panel=document.getElementById('mdvu-toc-panel');
@@ -557,7 +668,7 @@ panel.className='visible';
 let html='<div class="toc-header"><strong>Table of Contents</strong><button id="mdvu-toc-close" type="button" title="Close (Esc)">&times;</button></div><ul class="toc-list">';
 headings.forEach(h=>{
 const lvl=h.tagName.slice(1);
-const title=h.textContent.replace(/^#\s*/,'').trim();
+const title=headingTitle(h.querySelector('.mdvu-heading-content')||h);
 html+=`<li class="toc-item toc-lvl-${lvl}"><a href="#${encodeURIComponent(h.id)}">${esc(title)}</a></li>`;
 });
 html+='</ul>';
@@ -566,8 +677,42 @@ document.body.appendChild(panel);
 panel.querySelector('#mdvu-toc-close')?.addEventListener('click',()=>panel.classList.remove('visible'));
 panel.querySelectorAll('a').forEach(a=>{a.addEventListener('click',()=>panel.classList.remove('visible'))});
 };
-window.__mdvuDisposeArticle=()=>{nativeDiagrams()?.cancel();diagramRequests.forEach(request=>request.reject(new Error('Diagram cancelled')));diagramRequests.clear();window.__mdvuDiagramTimings.length=0;cancelReadingAnchor();readingEdgeGeneration++;highlightObserver?.disconnect();highlightObserver=null;codeVisibilityObserver?.disconnect();codeVisibilityObserver=null;diagramObserver?.disconnect();diagramObserver=null;layoutObserver?.disconnect();diagramVisibilityObserver?.disconnect();diagramRetentionObserver?.disconnect();diagramVisibilityObserver=diagramRetentionObserver=null;diagramQueue.splice(0).forEach(finishQueuedDiagram);clearFind();document.getElementById('mdvu-toc-panel')?.remove();lastTOCKey=''};
-window.__mdvuInitArticle=()=>{document.querySelectorAll('figure.diagram-rendered:not(.diagram-pending)').forEach(node=>{if(!node.querySelector('.diagram-content')&&node.querySelector('svg'))installDiagramSVG(node,node.innerHTML)});decorateHeadings();wrapTables();scheduleHighlight();renderMath();renderDiagrams()};
+function cancelDiagramJobs(){
+  renderGeneration++;
+  nativeDiagrams()?.cancel();
+  for(const request of diagramRequests.values())request.reject(new Error('Diagram cancelled'));
+  diagramRequests.clear();
+  window.__mdvuDiagramTimings.length=0;
+  window.__mdvuDiagramStats={count:0,totalMs:0,errors:0};
+  for(const queue of [visibleQueue,diagramQueue]){
+    queue.forEach(finishQueuedDiagram);
+    queue.clear();
+  }
+}
+function disconnectArticleObservers(){
+  for(const observer of [highlightObserver,codeVisibilityObserver,diagramObserver,layoutObserver,diagramVisibilityObserver,diagramRetentionObserver])observer?.disconnect();
+  highlightObserver=codeVisibilityObserver=diagramObserver=diagramVisibilityObserver=diagramRetentionObserver=null;
+}
+window.__mdvuDisposeArticle=()=>{
+  cancelDiagramJobs();
+  cancelReadingAnchor();
+  readingEdgeGeneration++;
+  disconnectArticleObservers();
+  clearFind();
+  resetFindIndex();
+  document.getElementById('mdvu-toc-panel')?.remove();
+  lastTOCKey='';
+};
+window.__mdvuInitArticle=()=>{
+  document.querySelectorAll('figure.diagram-rendered:not(.diagram-pending)').forEach(node=>{
+    if(!node.querySelector('.diagram-content')&&node.querySelector('svg'))installDiagramSVG(node,node.innerHTML);
+  });
+  decorateHeadings();
+  wrapTables();
+  scheduleHighlight();
+  renderMath();
+  renderDiagrams();
+};
 let readingEdgeGeneration=0;
 for(const type of ['wheel','touchmove','pointerdown'])window.addEventListener(type,()=>{readingEdgeGeneration++;cancelReadingAnchor()},{passive:true});
 window.addEventListener('keydown',e=>{

@@ -4,11 +4,11 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 // Execute the actual shell click handler without starting a browser.
-const shell = fs.readFileSync('src/windows/src/gui_shell.rs', 'utf8');
+const shell = fs.readFileSync('src/windows/src/shell.js', 'utf8');
 const start = shell.indexOf('  // Intercept article link clicks');
 const end = shell.indexOf('  // Wire Toolbar buttons', start);
 assert.ok(start >= 0 && end > start);
-const source = shell.slice(start, end).replace(/\{\{/g, '{').replace(/\}\}/g, '}');
+const source = shell.slice(start, end);
 
 test('relative Markdown links preserve URL component boundaries across IPC', () => {
   let click;

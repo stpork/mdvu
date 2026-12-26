@@ -129,6 +129,13 @@ public static class MdvuCapture {
         if ($AuditScript) { $UISource = [IO.File]::ReadAllText((Resolve-Path 'assets/diagram-output.js').Path) + [Environment]::NewLine + [IO.File]::ReadAllText((Resolve-Path $AuditScript).Path) }
         $UISource = "window.__mdvuWarmPasses=$WarmPasses;" + [Environment]::NewLine + $UISource
         if ($TimerOnly) { $UISource = "window.__mdvuTimingMode='timer';window.requestAnimationFrame=callback=>setTimeout(()=>callback(performance.now()),16);" + $UISource }
+        $UISource = [IO.File]::ReadAllText((Resolve-Path 'tests/ui/content-policy.js').Path) + [Environment]::NewLine + $UISource
+        # Windows PowerShell 5.1 lacks ConvertFrom-Json -AsHashtable.
+        $PolicyData = [IO.File]::ReadAllText((Resolve-Path 'tests/ui/content-policy.json').Path) | ConvertFrom-Json
+        $Policies = @{}
+        foreach ($Property in $PolicyData.PSObject.Properties) {
+            $Policies[$Property.Name] = $Property.Value
+        }
         $ExpectedErrors = [IO.File]::ReadAllText((Resolve-Path 'tests/ui/expected-diagram-errors.json').Path) | ConvertFrom-Json
         $ControlFixtures = [IO.File]::ReadAllText((Resolve-Path 'tests/ui/control-fixtures.json').Path) | ConvertFrom-Json
         foreach ($Fixture in $Fixtures) {
@@ -147,11 +154,8 @@ public static class MdvuCapture {
             $CheckScript = Join-Path $Profile 'check.js'
             $IdleProbe = if ($Fixture.Name -eq 'test-heavy.md') { 'true' } else { 'false' }
             $FullControls = if ($ControlScope -eq 'all' -or ($ControlScope -eq 'representative' -and $FixtureKey -in $ControlFixtures)) { 'true' } else { 'false' }
-            $CaseIds = @([regex]::Matches([IO.File]::ReadAllText($Fixture.FullName), '(?m)^## (D\d{3})\b') |
-                ForEach-Object { $_.Groups[1].Value })
-            $CaseJSON = ConvertTo-Json -InputObject $CaseIds -Compress
-            $RequireAll = if ($FixtureKey -in @('test-diagrams.md','runtime/plantuml-stdlib.md')) { 'true' } else { 'false' }
-            $Content = "window.__mdvuExpectedContentCases=$CaseJSON;window.__mdvuExpectedRenderedContentCases=$CaseJSON;window.__mdvuRequireAllDiagrams=$RequireAll;"
+            $PolicyJSON = if ($Policies.ContainsKey($FixtureKey)) { ConvertTo-Json -InputObject $Policies[$FixtureKey] -Depth 6 -Compress } else { '{}' }
+            $Content = "window.__mdvuContentPolicy=$PolicyJSON;"
             [IO.File]::WriteAllText($CheckScript, ($Content + 'window.__mdvuFullControlAudit=' + $FullControls + ';window.__mdvuAuditIdleProbe=' + $IdleProbe + ';window.__mdvuExpectedDiagramErrors=' + $ExpectedJSON + ';' + [Environment]::NewLine + $UISource))
             $env:MDVU_UI_SCRIPT = $CheckScript
             $UIResult = Join-Path $Output ($Fixture.BaseName+'-ui.json')

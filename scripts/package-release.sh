@@ -55,9 +55,12 @@ rm -rf "$DMG_STAGE"
 (cd "$DIST" && shasum -a 256 "$DMG_NAME" > "$DMG_NAME.sha256")
 
 UNI_SHA=$(awk '{print $1}' "$DIST/$UNI_ZIP.sha256")
-sed -e "s/version \".*\"/version \"$VERSION\"/" \
-    -e "s/sha256 \".*\"/sha256 \"$UNI_SHA\"/" \
+sed -e "s/VERSION_PLACEHOLDER/$VERSION/" \
+    -e "s/SHA256_PLACEHOLDER/$UNI_SHA/" \
     "$ROOT/packaging/homebrew/mdvu.rb.template" > "$DIST/mdvu.rb"
+grep -Fxq "  version \"$VERSION\"" "$DIST/mdvu.rb"
+grep -Fxq "  sha256 \"$(shasum -a 256 "$DIST/$UNI_ZIP" | awk '{print $1}')\"" "$DIST/mdvu.rb"
+grep -Fq 'v#{version}/mdvu-#{version}-macos-universal.zip' "$DIST/mdvu.rb"
 
 echo ""
 echo "Release bundles created successfully for v$VERSION:"

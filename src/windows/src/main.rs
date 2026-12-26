@@ -10,15 +10,17 @@ mod win32;
 use clap::Parser as ClapParser;
 use mdvu_core::{
     get_base_url_for_file, get_katex_js, get_mermaid_js, get_plantuml_js, navigator,
-    render_markdown_body, render_markdown_full_options, DiagramCache, MarkdownDialect,
-    NavigationHistory, RenderedDocument, ZoomPolicy,
+    render_markdown_body, DiagramCache, MarkdownDialect, NavigationHistory, RenderOptions,
+    RenderedDocument, ZoomPolicy,
 };
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+mod export;
+mod watch;
+use export::export_html;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -48,11 +50,11 @@ struct Args {
     output: Option<PathBuf>,
 
     /// Force render HTML to stdout instead of launching GUI (headless mode)
-    #[arg(long)]
+    #[arg(long, conflicts_with = "output")]
     stdout: bool,
 
     /// Print Table of Contents (JSON) to stdout and exit
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["stdout", "output"])]
     toc: bool,
 
     /// Document title override
@@ -84,7 +86,7 @@ struct Args {
     navigator: bool,
 
     /// Run internal rendering benchmark on target file and print throughput
-    #[arg(long, requires = "input")]
+    #[arg(long, requires = "input", conflicts_with_all = ["stdout", "toc", "output"])]
     benchmark: bool,
 }
 
@@ -174,72 +176,6 @@ fn open_external_url(url: &str) {
     }
 }
 
-// Resolve symlinks so a new export is published in the target directory.
-fn resolve_export_target(mut output: PathBuf) -> io::Result<PathBuf> {
-    for _ in 0..40 {
-        match fs::symlink_metadata(&output) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                match dunce::canonicalize(&output) {
-                    Ok(target) => return Ok(target),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        // A dangling link can still name a file to create.
-                        let parent = output
-                            .parent()
-                            .filter(|p| !p.as_os_str().is_empty())
-                            .unwrap_or(Path::new("."));
-                        output = dunce::canonicalize(parent)?.join(fs::read_link(&output)?);
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-            Ok(_) => return Ok(output),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(output),
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::other("too many symbolic links in output path"))
-}
-
-fn export_html(output: PathBuf, input: Option<fs::File>, html: &[u8]) -> io::Result<()> {
-    let output = resolve_export_target(output)?;
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent)?;
-
-    match fs::OpenOptions::new().write(true).open(&output) {
-        Ok(file) => {
-            // Keep the existing file's Windows security descriptor. Check the
-            // opened file before writing, including hard links to the source.
-            let mut destination = same_file::Handle::from_file(file)?;
-            if let Some(input) = input {
-                if same_file::Handle::from_file(input)? == destination {
-                    return Err(io::Error::other(
-                        "output would overwrite the input document",
-                    ));
-                }
-            }
-            let file = destination.as_file_mut();
-            // Prevent overlapping writes while allowing compatible open handles.
-            file.try_lock()?;
-            // Truncate before writing so an interrupted export leaves no stale suffix.
-            file.set_len(0)?;
-            file.write_all(html)
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-            temp.write_all(html)?;
-            // A file created concurrently may have its own access controls.
-            // Dropping the persist error also cleans up the temporary file.
-            temp.persist_noclobber(output)
-                .map(|_| ())
-                .map_err(|failure| failure.error)
-        }
-        Err(error) => Err(error),
-    }
-}
-
 fn run_headless(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let (content, base_url, input_file) = match args.input {
         Some(ref path) if path.to_string_lossy() != "-" => {
@@ -322,17 +258,17 @@ fn run_headless(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let (html, _) = render_markdown_full_options(
-        &content,
-        args.title.as_deref(),
+    let html = RenderOptions {
+        title_override: args.title.as_deref(),
         dialect,
-        is_explicit,
-        &args.theme,
-        args.full_width,
-        base_url.as_deref(),
-        args.standalone,
-        !args.no_mermaid,
-    );
+        is_dialect_explicit: is_explicit,
+        theme: &args.theme,
+        full_width: args.full_width,
+        base_url: base_url.as_deref(),
+        embed_diagram_engines: args.standalone,
+        enable_diagrams: !args.no_mermaid,
+    }
+    .export(&content)?;
 
     match args.output {
         Some(out_path) => export_html(out_path, input_file, html.as_bytes())?,
@@ -353,6 +289,10 @@ pub enum UserEvent {
     DiagramMessage(String),
     DiagramRuntimeReady(String, String, Result<&'static str, &'static str>),
     FileChanged,
+    WatchedChange(u64, PathBuf),
+    WatchStatus(bool),
+    Delivered(u64, bool),
+    RetryDelivery(u64, Arc<String>),
     OpenFile(PathBuf),
     OpenFileWithFragment(PathBuf, Option<String>, Option<u64>),
     OpenRelativePath(PathBuf, Option<String>),
@@ -387,7 +327,7 @@ pub enum UserEvent {
     Exit,
     DocumentReady(Box<PreparedDocument>),
     FolderReady(u64, PathBuf, Vec<navigator::VaultItem>, Option<PathBuf>),
-    NavigatorReady(PathBuf, Vec<navigator::VaultItem>),
+    NavigatorReady(u64, PathBuf, Vec<navigator::VaultItem>),
     SmokeResult(String),
     ArticleReady(String),
     UiTestResult(String),
@@ -408,6 +348,9 @@ struct DiagramCacheMsg {
 }
 
 fn cache_diagram_async(entry: DiagramCacheMsg) {
+    if entry.svg.len() > navigator::MAX_SVG_BYTES {
+        return;
+    }
     static WRITER: std::sync::OnceLock<std::sync::mpsc::SyncSender<DiagramCacheMsg>> =
         std::sync::OnceLock::new();
     let writer = WRITER.get_or_init(|| {
@@ -432,7 +375,6 @@ pub struct PreparedDocument {
     base: Option<String>,
     doc: RenderedDocument,
     dialect: MarkdownDialect,
-    vault: Option<(PathBuf, Vec<navigator::VaultItem>)>,
 }
 struct RenderRequest {
     generation: u64,
@@ -453,6 +395,7 @@ struct AppState {
     history_navigation: bool,
     history_truncate_from: Option<usize>,
     vault_root: Option<PathBuf>,
+    vault_dirty: bool,
     vault_items: Vec<navigator::VaultItem>,
     navigator_loading: bool,
     current_title: String,
@@ -486,6 +429,7 @@ impl AppState {
         if !self.accepts_generation(Some(generation)) || self.vault_root.as_deref() != Some(root) {
             return false;
         }
+        self.vault_dirty = true;
         self.vault_items = items;
         true
     }
@@ -555,7 +499,7 @@ impl AppState {
                 .as_ref()
                 .and_then(|root| root.file_name()?.to_str())
                 .unwrap_or("Workspace"),
-            vault_items: Some(&self.vault_items),
+            vault_items: self.vault_dirty.then_some(&self.vault_items),
             current_path: path,
             base_url: base,
             can_back: self.history.can_go_back(),
@@ -576,17 +520,55 @@ impl AppState {
 }
 
 impl DocumentUpdate<'_> {
-    fn send(&self, webview: &wry::WebView) {
-        // Serialize borrowed data directly into one WebView script. The DOM
-        // computes the actual heading list, including raw HTML headings.
+    fn send(&self, webview: &wry::WebView, proxy: &tao::event_loop::EventLoopProxy<UserEvent>) {
         let mut script = Vec::with_capacity(self.body_html.len() + 512);
-        script.extend_from_slice(b"window.__mdvuUpdateDocument?.(");
+        script.extend_from_slice(b"(()=>{window.__mdvuUpdateDocument(");
         if serde_json::to_writer(&mut script, self).is_ok() {
-            script.extend_from_slice(b");");
-            if let Ok(js) = std::str::from_utf8(&script) {
-                let _ = webview.evaluate_script(js);
+            script.extend_from_slice(b");return true})()");
+            if let Ok(js) = String::from_utf8(script) {
+                send_document_script(webview, proxy, self.generation, Arc::new(js), true);
+                return;
             }
         }
+        let _ = proxy.send_event(UserEvent::Delivered(self.generation, false));
+    }
+}
+
+// Retry the exact payload once in the existing shell. Reloading the startup
+// HTML would erase reader controls and the scroll positions held by WebView2.
+fn delivery_result(generation: u64, success: bool, retry: Option<&Arc<String>>) -> UserEvent {
+    if !success {
+        if let Some(script) = retry {
+            return UserEvent::RetryDelivery(generation, Arc::clone(script));
+        }
+    }
+    UserEvent::Delivered(generation, success)
+}
+
+fn send_document_script(
+    webview: &wry::WebView,
+    proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    generation: u64,
+    script: Arc<String>,
+    can_retry: bool,
+) {
+    let callback = proxy.clone();
+    let retry = can_retry.then(|| Arc::clone(&script));
+    if webview
+        .evaluate_script_with_callback(&script, move |result| {
+            let _ = callback.send_event(delivery_result(
+                generation,
+                result == "true",
+                retry.as_ref(),
+            ));
+        })
+        .is_err()
+    {
+        let _ = proxy.send_event(delivery_result(
+            generation,
+            false,
+            can_retry.then_some(&script),
+        ));
     }
 }
 
@@ -594,6 +576,7 @@ fn show_folder_without_document(
     webview: &wry::WebView,
     window: &tao::window::Window,
     st: &mut AppState,
+    proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
 ) {
     st.history_open_pending = false;
     st.history_navigation = false;
@@ -605,25 +588,7 @@ fn show_folder_without_document(
         "",
         false,
     )
-    .send(webview);
-    st.finish_history_update();
-}
-
-fn watch_target(watcher: &mut RecommendedWatcher, target: &Path) {
-    if let Some(parent) = target.parent() {
-        if parent.exists() {
-            let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
-            return;
-        }
-    }
-    let _ = watcher.watch(target, RecursiveMode::NonRecursive);
-}
-
-fn unwatch_target(watcher: &mut RecommendedWatcher, target: &Path) {
-    if let Some(parent) = target.parent() {
-        let _ = watcher.unwatch(parent);
-    }
-    let _ = watcher.unwatch(target);
+    .send(webview, proxy);
 }
 
 fn render_body_for_state(
@@ -645,7 +610,23 @@ fn read_document(
     theme: &str,
     diagrams: bool,
 ) -> (String, Option<String>, RenderedDocument, MarkdownDialect) {
-    let read_result = fs::read_to_string(path);
+    parse_document(
+        path,
+        dialect,
+        explicit,
+        theme,
+        diagrams,
+        fs::read_to_string(path),
+    )
+}
+fn parse_document(
+    path: &Path,
+    dialect: MarkdownDialect,
+    explicit: bool,
+    theme: &str,
+    diagrams: bool,
+    read_result: io::Result<String>,
+) -> (String, Option<String>, RenderedDocument, MarkdownDialect) {
     let source = match &read_result {
         Ok(source) => navigator::prepare_document_source(path, source),
         Err(e) => format!(
@@ -804,13 +785,7 @@ fn inject_needed_runtimes(
 }
 
 /// Updates the active document inside the WebView in-place without destroying the GUI shell or reloading JS engines.
-fn update_webview_document(
-    webview: &wry::WebView,
-    window: &tao::window::Window,
-    st: &mut AppState,
-    path: &Path,
-    preserve_scroll: bool,
-) {
+fn update_webview_document(st: &mut AppState, path: &Path, preserve_scroll: bool) {
     st.generation += 1;
     if !st
         .vault_root
@@ -819,6 +794,7 @@ fn update_webview_document(
     {
         st.vault_root = Some(navigator::find_vault_root(path));
         st.vault_items.clear();
+        st.vault_dirty = true;
     }
     let scan_root = if st.is_nav_visible && st.vault_items.is_empty() {
         st.vault_root.clone()
@@ -841,7 +817,6 @@ fn update_webview_document(
             scan_root,
         });
     }
-    let _ = (webview, window);
 }
 fn apply_document(
     webview: &wry::WebView,
@@ -860,32 +835,20 @@ fn apply_document(
         base: base_url,
         doc,
         dialect: effective_dialect,
-        vault,
         ..
     } = ready;
-    let scanned = vault.is_some();
-    if let Some((root, items)) = vault {
-        if st.vault_root.as_ref() == Some(&root) {
-            st.vault_items = items;
-        }
-    }
-
     st.effective_dialect = effective_dialect;
     window.set_title(&window_title);
     st.current_title = window_title;
 
     let path = path.to_string_lossy().replace('\\', "/");
-    let mut payload = st.document_update(
+    let payload = st.document_update(
         &doc.body,
         &path,
         base_url.as_deref().unwrap_or_default(),
         preserve_scroll,
     );
-    if payload.preserve_scroll && !scanned {
-        payload.vault_items = None;
-    }
-    payload.send(webview);
-    st.finish_history_update();
+    payload.send(webview, proxy);
     inject_needed_runtimes(&doc, webview, st, proxy);
 }
 
@@ -1071,7 +1034,6 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let ui_script =
         std::env::var_os("MDVU_UI_SCRIPT").and_then(|path| fs::read_to_string(path).ok());
     let ui_result = std::env::var_os("MDVU_UI_RESULT_FILE").map(PathBuf::from);
-    let startup_folder = args.input.as_ref().filter(|path| path.is_dir()).cloned();
     let clean_dialect = args.dialect.trim().to_ascii_lowercase();
     let is_dialect_explicit = clean_dialect != "auto" && clean_dialect != "automatic";
     let dialect = MarkdownDialect::from_str_name(&args.dialect).unwrap_or(MarkdownDialect::Generic);
@@ -1110,6 +1072,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         history_navigation: false,
         history_truncate_from: None,
         vault_root: initial_vault_root,
+        vault_dirty: false,
         vault_items: initial_vault_items,
         navigator_loading: false,
         current_title: "mdvu".to_string(),
@@ -1141,22 +1104,36 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let (render_tx, render_rx) = channel::<RenderRequest>();
     state.lock().unwrap().render_sender = Some(render_tx);
     let render_proxy = proxy.clone();
+    let render_state = Arc::downgrade(&state);
     std::thread::spawn(move || {
         while let Ok(mut request) = render_rx.recv() {
             for newer in render_rx.try_iter() {
                 request = newer;
             }
-            let (title, base, doc, dialect) = read_document(
+            let generation = request.generation;
+            let cancelled = || {
+                render_state
+                    .upgrade()
+                    .is_none_or(|state| state.lock().unwrap().generation != generation)
+            };
+            if cancelled() {
+                continue;
+            }
+            let input = fs::read_to_string(&request.path);
+            if cancelled() {
+                continue;
+            }
+            let (title, base, doc, dialect) = parse_document(
                 &request.path,
                 request.dialect,
                 request.explicit,
                 &request.theme,
                 request.diagrams,
+                input,
             );
-            let vault = request.scan_root.map(|root| {
-                let items = navigator::scan_directory_tree(&root, 6);
-                (root, items)
-            });
+            if cancelled() {
+                continue;
+            }
             let _ = render_proxy.send_event(UserEvent::DocumentReady(Box::new(PreparedDocument {
                 generation: request.generation,
                 path: request.path,
@@ -1165,8 +1142,14 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 base,
                 doc,
                 dialect,
-                vault,
             })));
+            if let Some(root) = request.scan_root {
+                let items = navigator::scan_directory_tree_until(&root, 6, &cancelled);
+                if !cancelled() {
+                    let _ =
+                        render_proxy.send_event(UserEvent::NavigatorReady(generation, root, items));
+                }
+            }
         }
     });
 
@@ -1295,7 +1278,11 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                         if navigator::is_supported_document(&p) {
                             let _ = proxy_nav.send_event(UserEvent::OpenFileWithFragment(
                                 p,
-                                url.fragment().map(|s| s.to_string()),
+                                url.fragment().map(|s| {
+                                    percent_encoding::percent_decode_str(s)
+                                        .decode_utf8_lossy()
+                                        .into_owned()
+                                }),
                                 None,
                             ));
                         }
@@ -1342,74 +1329,8 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     let mut diagram_worker = diagram_worker::DiagramWorker::default();
 
-    // Setup file watcher with trailing-edge debounce (150ms) so multi-step saves never drop final writes
-    let watcher_state = Arc::clone(&state);
-    let mut watcher: Option<RecommendedWatcher> = {
-        let proxy_clone = proxy.clone();
-        let (tx, rx) = channel();
-        match RecommendedWatcher::new(
-            tx,
-            notify::Config::default().with_poll_interval(Duration::from_millis(200)),
-        ) {
-            Ok(mut w) => {
-                if let Some(ref path) = initial_file {
-                    watch_target(&mut w, path);
-                }
-
-                std::thread::spawn(move || {
-                    let mut deadline: Option<Instant> = None;
-                    loop {
-                        let timeout = match deadline {
-                            Some(end) if Instant::now() >= end => {
-                                deadline = None;
-                                let _ = proxy_clone.send_event(UserEvent::FileChanged);
-                                continue;
-                            }
-                            Some(end) => end.saturating_duration_since(Instant::now()),
-                            None => Duration::from_secs(3600),
-                        };
-                        match rx.recv_timeout(timeout) {
-                            Ok(Ok(event)) => {
-                                if matches!(
-                                    event.kind,
-                                    notify::EventKind::Modify(_) | notify::EventKind::Create(_)
-                                ) {
-                                    let matched = if let Ok(st) = watcher_state.lock() {
-                                        if let Some(ref cur) = st.current_file {
-                                            let cur_name = cur.file_name();
-                                            event.paths.is_empty()
-                                                || event.paths.iter().any(|p| {
-                                                    p == cur
-                                                        || (cur_name.is_some()
-                                                            && p.file_name() == cur_name)
-                                                })
-                                        } else {
-                                            false
-                                        }
-                                    } else {
-                                        true
-                                    };
-                                    if matched {
-                                        deadline =
-                                            Some(Instant::now() + Duration::from_millis(150));
-                                    }
-                                }
-                            }
-                            Ok(Err(_)) => {}
-                            Err(RecvTimeoutError::Timeout) => continue,
-                            Err(RecvTimeoutError::Disconnected) => break,
-                        }
-                    }
-                });
-
-                Some(w)
-            }
-            Err(err) => {
-                eprintln!("Warning: Failed to initialize file watcher: {err}");
-                None
-            }
-        }
-    };
+    let mut watcher = watch::Monitor::new(&state, &proxy);
+    watcher.select(initial_file.as_deref());
 
     let mut modifiers = ModifiersState::default();
 
@@ -1435,13 +1356,18 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     #[cfg(not(windows))] let _ = (session, id, source);
                 }
                 UserEvent::ShellReady => {
+                    watcher.report();
                     #[cfg(windows)] diagram_worker.cancel();
                     let mut st = state.lock().unwrap();
                     st.katex_injected = false;
                     st.mermaid_injected = false;
                     st.plantuml_injected = false;
-                    if let Some(folder) = &startup_folder { if st.current_file.is_none() { let _ = proxy.send_event(UserEvent::OpenFolder(folder.clone())); } }
-                    if let Some(path) = st.current_file.clone() { update_webview_document(&webview, &window, &mut st, &path, false); }
+                    st.vault_dirty = true;
+                    if let Some(path) = st.current_file.clone() {
+                        update_webview_document(&mut st, &path, false);
+                    } else if let Some(folder) = &st.vault_root {
+                        let _ = proxy.send_event(UserEvent::OpenFolder(folder.clone()));
+                    }
                 }
                 UserEvent::UiTestResult(json) => {
                     if let Some(path) = &ui_result {
@@ -1482,7 +1408,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     let changed = st.system_dark != dark;
                     st.system_dark = dark;
                     if changed && st.theme == "system" {
-                        if let Some(path) = st.current_file.clone() { update_webview_document(&webview, &window, &mut st, &path, true); }
+                        if let Some(path) = st.current_file.clone() { update_webview_document(&mut st, &path, true); }
                     }
                 }
                 UserEvent::DocumentReady(ready) => {
@@ -1501,10 +1427,10 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     if !success { match name { "katex" => st.katex_injected = false, "mermaid" => st.mermaid_injected = false, _ => st.plantuml_injected = false } }
                     let _ = webview.evaluate_script("window.__mdvuRenderMath?.(); window.__mdvuRenderDiagrams?.();");
                 }
-                UserEvent::NavigatorReady(root, items) => {
+                UserEvent::NavigatorReady(generation,root, items) => {
                     let mut st = state.lock().unwrap();
                     st.navigator_loading = false;
-                    if st.vault_root.as_ref() != Some(&root) { return; }
+                    if generation!=st.generation || st.vault_root.as_ref() != Some(&root) { return; }
                     st.vault_items = items;
                     if let Ok(json) = serde_json::to_string(&st.vault_items) {
                         let _ = webview.evaluate_script(&format!("window.__mdvuUpdateNavigator?.({json});"));
@@ -1514,7 +1440,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     let mut st = state.lock().unwrap();
                     if !st.apply_folder_scan(generation, &root, items) { return; }
                     if first.is_none() {
-                        show_folder_without_document(&webview, &window, &mut st);
+                        show_folder_without_document(&webview, &window, &mut st,&proxy);
                     }
                     drop(st);
                     // Keep the generation through the queued auto-selection too.
@@ -1551,28 +1477,58 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::OpenFolder(folder) => {
                     let mut st = state.lock().unwrap();
                     let canonical = dunce::canonicalize(&folder).unwrap_or(folder);
-                    if let Some(ref mut w) = watcher { if let Some(old) = &st.current_file { unwatch_target(w, old); } }
+                    watcher.select(None);
                     st.generation += 1;
                     let generation = st.generation;
                     st.current_file = None;
-                    st.vault_items.clear();
+                    st.vault_items.clear(); st.vault_dirty = true;
                     st.vault_root = Some(canonical.clone());
                     st.is_nav_visible = true;
                     let _ = webview.evaluate_script("window.__mdvuToggleNavSidebar?.(true);");
                     let proxy = proxy.clone();
                     std::thread::spawn(move || {
                         let items = navigator::scan_directory_tree(&canonical, 6);
-                        let first = navigator::find_first_markdown(&canonical);
+                        let first = navigator::first_document(&items);
                         let _ = proxy.send_event(UserEvent::FolderReady(generation, canonical, items, first));
                     });
                 }
 
+                UserEvent::RetryDelivery(generation, script) => {
+                    if state.lock().unwrap().accepts_generation(Some(generation)) {
+                        send_document_script(&webview, &proxy, generation, script, false);
+                    }
+                }
+                UserEvent::Delivered(generation, success) => {
+                    let mut st = state.lock().unwrap();
+                    if generation != st.generation { return; }
+                    if success {
+                        st.finish_history_update();
+                        st.vault_dirty = false;
+                    } else {
+                        eprintln!("WebView update failed for generation {generation}");
+                        st.vault_dirty = true;
+                        window.set_title("mdvu — Display update failed. Reload to retry.");
+                    }
+                }
+                UserEvent::WatchStatus(ok)=>{
+                    if !ok{ watcher.failed(); }
+                    let _=webview.evaluate_script(&format!("window.__mdvuWatchStatus?.({ok})"));
+                }
+                UserEvent::WatchedChange(generation,path)=>{
+                    let mut st=state.lock().unwrap();
+                    if st.generation==generation && st.current_file.as_ref()==Some(&path){
+                        update_webview_document(&mut st,&path,true);
+                    }
+                }
                 UserEvent::FileChanged => {
+                    watcher.select(state.lock().unwrap().current_file.as_deref());
                     let mut st = state.lock().unwrap();
                     if let Some(path) = st.current_file.clone() {
-                        update_webview_document(&webview, &window, &mut st, &path, true);
+                        update_webview_document(&mut st, &path, true);
                         #[cfg(windows)]
                         sync_win32_menu(hwnd, &st);
+                    } else if let Some(folder) = &st.vault_root {
+                        let _ = proxy.send_event(UserEvent::OpenFolder(folder.clone()));
                     }
                 }
                 UserEvent::OpenFile(new_path) => {
@@ -1586,17 +1542,12 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     if automatic && !resolved.as_ref().is_ok_and(|target| {
                         st.vault_root.as_ref().is_some_and(|root| target.starts_with(root))
                     }) {
-                        show_folder_without_document(&webview, &window, &mut st);
+                        show_folder_without_document(&webview, &window, &mut st,&proxy);
                         return;
                     }
                     let canonical = resolved.unwrap_or(new_path);
 
-                    if let Some(ref mut w) = watcher {
-                        if let Some(ref old_path) = st.current_file {
-                            unwatch_target(w, old_path);
-                        }
-                        watch_target(w, &canonical);
-                    }
+                    watcher.select(Some(&canonical));
 
                     let needs_scan = match st.vault_root {
                         Some(ref root) => !canonical.starts_with(root),
@@ -1604,7 +1555,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     };
                     if needs_scan {
                         let root = navigator::find_vault_root(&canonical);
-                        st.vault_items.clear();
+                        st.vault_items.clear(); st.vault_dirty = true;
                         st.vault_root = Some(root);
                     }
 
@@ -1616,7 +1567,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                         let _ = webview.evaluate_script("window.__mdvuToggleTOCSidebar?.(true);");
                     }
 
-                    update_webview_document(&webview, &window, &mut st, &canonical, false);
+                    update_webview_document(&mut st, &canonical, false);
 
                     #[cfg(windows)]
                     sync_win32_menu(hwnd, &st);
@@ -1626,14 +1577,9 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     if let Some((prev, _)) = st.history.go_back().cloned() {
                         st.history_open_pending = true;
                         st.history_navigation = true;
-                        if let Some(ref mut w) = watcher {
-                            if let Some(ref old_path) = st.current_file {
-                                unwatch_target(w, old_path);
-                            }
-                            watch_target(w, &prev);
-                        }
+                        watcher.select(Some(&prev));
                         st.current_file = Some(prev.clone());
-                        update_webview_document(&webview, &window, &mut st, &prev, false);
+                        update_webview_document(&mut st, &prev, false);
 
                         #[cfg(windows)]
                         sync_win32_menu(hwnd, &st);
@@ -1644,14 +1590,9 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     if let Some((next, _)) = st.history.go_forward().cloned() {
                         st.history_open_pending = true;
                         st.history_navigation = true;
-                        if let Some(ref mut w) = watcher {
-                            if let Some(ref old_path) = st.current_file {
-                                unwatch_target(w, old_path);
-                            }
-                            watch_target(w, &next);
-                        }
+                        watcher.select(Some(&next));
                         st.current_file = Some(next.clone());
-                        update_webview_document(&webview, &window, &mut st, &next, false);
+                        update_webview_document(&mut st, &next, false);
 
                         #[cfg(windows)]
                         sync_win32_menu(hwnd, &st);
@@ -1678,11 +1619,11 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     st.is_nav_visible = !st.is_nav_visible;
                     if st.is_nav_visible && st.vault_items.is_empty() && !st.navigator_loading {
                         if let Some(root) = st.vault_root.clone() {
-                            st.navigator_loading = true;
+                            st.navigator_loading = true; let generation=st.generation;
                             let proxy = proxy.clone();
                             std::thread::spawn(move || {
                                 let items = navigator::scan_directory_tree(&root, 6);
-                                let _ = proxy.send_event(UserEvent::NavigatorReady(root, items));
+                                let _ = proxy.send_event(UserEvent::NavigatorReady(generation,root, items));
                             });
                         }
                     }
@@ -1708,7 +1649,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     st.dialect = MarkdownDialect::Generic;
                     st.is_dialect_explicit = false;
                     if let Some(path) = st.current_file.clone() {
-                        update_webview_document(&webview, &window, &mut st, &path, true);
+                        update_webview_document(&mut st, &path, true);
                     }
                     #[cfg(windows)]
                     sync_win32_menu(hwnd, &st);
@@ -1719,7 +1660,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     st.effective_dialect = dialect;
                     st.is_dialect_explicit = true;
                     if let Some(path) = st.current_file.clone() {
-                        update_webview_document(&webview, &window, &mut st, &path, true);
+                        update_webview_document(&mut st, &path, true);
                     }
                     #[cfg(windows)]
                     sync_win32_menu(hwnd, &st);
@@ -1730,7 +1671,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     window.set_theme(preferred_window_theme(&theme));
                     let _ = webview.evaluate_script(&format!("window.__mdvuSetTheme?.({theme:?});"));
                     if let Some(path) = st.current_file.clone() {
-                        update_webview_document(&webview, &window, &mut st, &path, true);
+                        update_webview_document(&mut st, &path, true);
                     }
                     #[cfg(windows)]
                     sync_win32_menu(hwnd, &st);
@@ -2018,6 +1959,7 @@ mod tests {
             history_navigation: false,
             history_truncate_from: None,
             vault_root: Some(PathBuf::from("vault")),
+            vault_dirty: true,
             vault_items: Vec::new(),
             navigator_loading: false,
             current_title: String::new(),
@@ -2036,6 +1978,29 @@ mod tests {
             mermaid_injected: false,
             plantuml_injected: false,
         }
+    }
+
+    #[test]
+    fn delivery_retries_the_same_payload_once_and_ignores_stale_work() {
+        let mut st = folder_state();
+        let script = Arc::new(String::from("display current folder"));
+        let UserEvent::RetryDelivery(generation, retry) =
+            delivery_result(st.generation, false, Some(&script))
+        else {
+            panic!("expected an in-place retry");
+        };
+        assert!(Arc::ptr_eq(&script, &retry));
+        assert!(st.accepts_generation(Some(generation)));
+        assert!(matches!(
+            delivery_result(generation, false, None),
+            UserEvent::Delivered(_, false)
+        ));
+        assert!(matches!(
+            delivery_result(generation, true, Some(&script)),
+            UserEvent::Delivered(_, true)
+        ));
+        st.generation += 1;
+        assert!(!st.accepts_generation(Some(generation)));
     }
 
     #[test]
@@ -2251,7 +2216,7 @@ mod tests {
             false,
         );
 
-        assert!(shell.contains("id=\"mdvu-toolbar\""));
+        assert!(shell.contains("<header id=\"mdvu-toolbar\">\n    <button"));
         assert!(shell.contains("id=\"mdvu-toc-sidebar\""));
         assert!(shell.contains("id=\"mdvu-navigator-sidebar\""));
         assert!(shell.contains("id=\"mdvu-about-backdrop\""));

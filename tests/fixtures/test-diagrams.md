@@ -1,8 +1,8 @@
 # Supported diagram catalogue
 
-A catalogue of offline diagram types and layout variants. Stable case IDs keep earlier comparisons reproducible. The first 73 examples form the historical cross-app comparison.
+A catalogue of offline diagram types and layout variants. Stable case IDs keep earlier comparisons reproducible. The [historical cross-app comparison](https://stpork.github.io/mdvu/data/test-diagrams.md) uses a separate set of 73 examples.
 
-Mermaid 12.4.1 · ZenUML plugin 1.0.1 · PlantUML Core 1.2026.10 · C4-PlantUML 2.14.0 · ArchiMate 3.2.2.
+Mermaid 13.0.0 · built-in ZenUML · PlantUML Core 1.2026.10 · C4-PlantUML 2.14.0 · ArchiMate 3.2.2.
 
 ## D001 — Mermaid / flowchart
 
@@ -771,8 +771,8 @@ package "Viewer" {
   [Navigation Index] as Nav
   [Diagram Router] as Router
 }
-component "Mermaid 11.17.2" as Mermaid
-component "PlantUML 1.2026.7" as PUML
+component "Mermaid 13.0.0" as Mermaid
+component "PlantUML 1.2026.10" as PUML
 Loader --> Parser
 Parser --> Nav
 Parser --> Router
@@ -976,9 +976,9 @@ Project starts the 2026-09-01
 *** Tables
 *** Unicode
 ** Mermaid
-*** 11.17.2
+*** 13.0.0
 ** PlantUML
-*** 1.2026.7
+*** 1.2026.10
 ** Languages
 *** Русский
 *** 中文
@@ -1340,4 +1340,51 @@ graph routes {
   Helsinki -- Tampere
   Turku -- Tampere
 }
+```
+
+## D116 — Mermaid / nested JSON
+
+```mermaid
+json
+{
+  "document": "README.md",
+  "engines": ["Mermaid", "PlantUML"],
+  "options": {"offline": true}
+}
+```
+
+## D117 — Mermaid / YAML configuration
+
+```mermaid
+yaml
+reader:
+  name: MDVu
+  offline: true
+  layouts:
+    - layered
+    - elk
+```
+
+## D118 — Mermaid / C4 context with c4-beta
+
+```mermaid
+c4-beta context
+  direction LR
+  legend off
+  person writer "Writer"
+  softwareSystem mdvu "MDVu" "Reads Markdown"
+  writer --> mdvu : "Opens a file"
+```
+
+## D119 — Mermaid / embedded sequence diagram
+
+```mermaid
+flowchart LR
+  F[File] --> convert
+  mermaid convert["Diagram rendering"] {
+    sequenceDiagram
+      Reader->>Worker: Source
+      Worker-->>Reader: SVG
+  }
+  convert --> View[Preview]
 ```

@@ -24,6 +24,7 @@ class VersionTests(unittest.TestCase):
     def assert_versions(self, root, expected):
         self.assertEqual((root / "version.txt").read_text().strip(), expected)
         info = plistlib.loads((root / "packaging/macos/Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleIdentifier"], "com.st.mdvu")
         self.assertEqual(info["CFBundleShortVersionString"], expected)
         for name in ("core", "windows"):
             manifest = tomllib.loads((root / "src" / name / "Cargo.toml").read_text())
@@ -31,6 +32,16 @@ class VersionTests(unittest.TestCase):
         lock = tomllib.loads((root / "Cargo.lock").read_text())
         for name in ("mdvu-core", "mdvu-windows"):
             self.assertEqual(next(p["version"] for p in lock["package"] if p["name"] == name), expected)
+
+    def test_windows_singleton_and_portable_manifest(self):
+        manifest = (ROOT / 'packaging/winget/com.st.mdvu.yaml.template').read_text()
+        self.assertIn('PackageIdentifier: com.st.mdvu\n', manifest)
+        self.assertIn('ManifestType: singleton', manifest)
+        self.assertEqual(manifest.count('InstallerUrl:'), 1)
+        self.assertIn('VERSION_PLACEHOLDER-windows-x86_64.msi', manifest)
+        self.assertIn('InstallerSha256: MSI_SHA256_PLACEHOLDER', manifest)
+        scoop = json.loads((ROOT / 'packaging/scoop/mdvu.json.template').read_text())
+        self.assertTrue(scoop['architecture']['64bit']['url'].endswith('VERSION_PLACEHOLDER-windows-x86_64.zip'))
 
     def test_current_release_versions_agree(self):
         self.assert_versions(ROOT, (ROOT / "version.txt").read_text().strip())
@@ -107,8 +118,8 @@ class ReleaseAssetsTests(unittest.TestCase):
             name = "mdvu-" + suffix
             data = (self.root / name).read_bytes()
             self.assertEqual(data, original["mdvu-0.5.0-" + suffix])
-            self.assertEqual((self.root / (name + ".sha256")).read_text(),
-                             hashlib.sha256(data).hexdigest() + "  " + name + "\n")
+            self.assertEqual((self.root / (name + ".sha256")).read_bytes(),
+                             (hashlib.sha256(data).hexdigest() + "  " + name + "\n").encode("ascii"))
         self.assertEqual(original, {name: (self.root / name).read_bytes() for name in original})
 
     def test_corrupt_source_never_creates_latest_aliases(self):
@@ -116,6 +127,13 @@ class ReleaseAssetsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             release.prepare_latest_aliases(self.root, "0.5.0")
         self.assertFalse((self.root / "mdvu-macos.dmg").exists())
+
+    def test_digest_required_even_for_same_size_and_aliases(self):
+        path = self.changelog
+        item = {"name": path.name, "size": path.stat().st_size, "state": "uploaded"}
+        for assets in ([item], [dict(item, digest='sha256:' + '0'*64)], [item, item]):
+            with self.assertRaises(ValueError):
+                release.verify_upload([path], assets)
 
     def test_incomplete_upload_stays_draft(self):
         with patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "")) as run, \
@@ -127,8 +145,9 @@ class ReleaseAssetsTests(unittest.TestCase):
 
     def test_publishes_only_after_all_uploads_are_verified(self):
         def uploaded(*args, **kwargs):
-            return json.dumps({"assets": [{"name": p.name, "size": p.stat().st_size}
-                                         for p in self.root.iterdir()]})
+            return json.dumps({"assets": [{"name": p.name, "size": p.stat().st_size, "state": "uploaded",
+                                          "digest": "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest()}
+                                         for p in self.root.iterdir() if p.name not in {"CHANGELOG.md", "release-notes.md"}]})
         result = subprocess.CompletedProcess([], 0, '{"isDraft": true}')
         with patch.object(release.subprocess, "run", return_value=result) as run, \
              patch.object(release.subprocess, "check_output", side_effect=uploaded):

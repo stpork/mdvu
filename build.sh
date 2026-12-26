@@ -11,7 +11,8 @@ Usage: ./build.sh [command]
 Commands:
   app        Build an optimized app for this Mac (default)
   universal  Build an arm64+x86_64 app
-  archive    Build macOS DMG and ARM/Intel/Universal ZIPs with SHA-256
+  archive    Build test packages without notarization
+  signed-archive  Sign and notarize the DMG and ZIPs in dist/signed
   debug      Build the debug executable
   release    Build the optimized executable
   test       Run unit tests
@@ -33,6 +34,7 @@ case "$command" in
     app)       exec make app ;;
     universal) exec make universal ;;
     archive)   exec make archive ;;
+    signed-archive) exec make signed-archive ;;
     publish)
         shift
         exec "$ROOT/scripts/publish-release.sh" "$@"

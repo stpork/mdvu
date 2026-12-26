@@ -141,6 +141,8 @@ $Folder = if ($Machine) { Join-Path $env:ProgramFiles 'MDVu' } else { Join-Path 
 $Programs = [Environment]::GetFolderPath($(if ($Machine) { 'CommonPrograms' } else { 'Programs' }))
 $Shortcut = Join-Path $Programs 'MDVu/MDVu.lnk'
 $Exe = Join-Path $Folder 'mdvu.exe'
+$Report.commit = $env:GITHUB_SHA
+$Report.msiSha256 = (Get-FileHash $Msi -Algorithm SHA256).Hash
 $Report.installFolder = $Folder
 $Report.shortcut = $Shortcut
 $Hive = if ($Machine) { 'HKLM:' } else { 'HKCU:' }
@@ -205,12 +207,54 @@ try {
     } finally { if (-not $Launched.HasExited) { $Launched.Kill(); $Launched.WaitForExit() }; $Launched.Dispose() }
     # Exercise a real render from the installed directory, including loader lookup.
     & "$PSScriptRoot/test-windows-gui.ps1" -Exe $Exe
+    # Drive the installed reader through its normal navigation bridge in both scopes.
+    $A = Join-Path $Output "$Scope-a.md"
+    $B = Join-Path $Output "$Scope-b.md"
+    $Html = Join-Path $Output "$Scope-export.html"
+    Set-Content -Path $A -Value '# Alpha' -Encoding utf8NoBOM
+    Set-Content -Path $B -Value '# Beta' -Encoding utf8NoBOM
+    $Export = Start-Process $Exe -ArgumentList "`"$A`" -o `"$Html`"" -PassThru
+    try {
+        Assert-Test 'Installed CLI exports Markdown' ($Export.WaitForExit(30000) -and $Export.ExitCode -eq 0 -and (Get-Content $Html -Raw).Contains('<h1>Alpha</h1>'))
+    } finally { if (-not $Export.HasExited) { $Export.Kill() }; $Export.Dispose() }
+    $OldScript = $env:MDVU_UI_SCRIPT
+    $OldResult = $env:MDVU_UI_RESULT_FILE
+    $env:MDVU_UI_SCRIPT = Join-Path $Output "$Scope-switch.js"
+    $env:MDVU_UI_RESULT_FILE = Join-Path $Output "$Scope-switch.json"
+    Remove-Item $env:MDVU_UI_RESULT_FILE -ErrorAction SilentlyContinue
+    $TargetJSON = ConvertTo-Json -InputObject $B -Compress
+    @"
+(() => {
+  const seen = window.switchHeadings ??= [];
+  seen.push(document.querySelector('article h1')?.id);
+  if (seen.length === 1) setTimeout(()=>window.ipc.postMessage('open_path:'+$TargetJSON),100);
+  if (seen.length === 2) setTimeout(()=>window.ipc.postMessage('go_back'),100);
+  if (seen.length === 3) window.ipc.postMessage('ui_test:'+JSON.stringify({seen,passed:seen.join(',')==='alpha,beta,alpha'}));
+})();
+"@ | Set-Content $env:MDVU_UI_SCRIPT -Encoding utf8NoBOM
+    $Reader = $null
+    try {
+        $Reader = Start-Process $Exe -ArgumentList "`"$A`"" -PassThru
+        $Timeout = [DateTime]::UtcNow.AddSeconds(35)
+        while (-not $Reader.HasExited -and [DateTime]::UtcNow -lt $Timeout -and -not (Test-Path $env:MDVU_UI_RESULT_FILE)) { Start-Sleep -Milliseconds 100 }
+        Assert-Test 'Installed WebView2 switches A to B and back' ((Get-Content $env:MDVU_UI_RESULT_FILE -Raw | ConvertFrom-Json).passed -eq $true)
+    } finally {
+        if ($Reader) { if (-not $Reader.HasExited) { $Reader.Kill(); $Reader.WaitForExit() }; $Reader.Dispose() }
+        $env:MDVU_UI_SCRIPT = $OldScript
+        $env:MDVU_UI_RESULT_FILE = $OldResult
+    }
     Invoke-Msi "/x $ProductCode $ScopeProperties /qn /norestart /l*v `"$(Join-Path $Output "$Scope-uninstall.log")`""
     $InstallStarted = $false
     $Installer = New-Object -ComObject WindowsInstaller.Installer
     try { Assert-Test 'Uninstall removes product registration' ($Installer.ProductState($ProductCode) -eq -1) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($Installer) }
     Assert-Test 'Uninstall removes executable and shortcut' (-not (Test-Path $Exe) -and -not (Test-Path $Shortcut))
     Assert-Test 'Uninstall removes file association' (-not (Test-Path "$Hive\Software\Classes\MDVu.MarkdownDocument\shell\open\command"))
+    $InstallStarted = $true
+    Invoke-Msi "/i `"$Msi`" $ScopeProperties /qn /norestart /l*v `"$(Join-Path $Output "$Scope-reinstall.log")`""
+    Assert-Test 'Reinstallation restores the same executable and shortcut' ((Test-Path $Shortcut) -and (Get-FileHash $Exe).Hash -eq (Get-FileHash 'dist/windows/mdvu.exe').Hash)
+    Invoke-Msi "/x $ProductCode $ScopeProperties /qn /norestart /l*v `"$(Join-Path $Output "$Scope-remove-again.log")`""
+    $InstallStarted = $false
+    Assert-Test 'Reinstallation cleanup' (-not (Test-Path $Exe) -and -not (Test-Path $Shortcut))
     $Report.passed = $true
 } catch {
     $Report.error = $_.ToString()

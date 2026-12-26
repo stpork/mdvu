@@ -16,16 +16,31 @@ if options.showVersion {
     print("mdvu \(AppBundle.version)")
     exit(EXIT_SUCCESS)
 }
+if (options.isHeadless || options.benchmark) && options.paths.count > 1 {
+    fail("headless commands accept only one input file")
+}
+if [options.benchmark, options.outputTOC, options.outputPath != nil, options.forceStdout].filter({ $0 }).count > 1 {
+    fail("choose only one of --benchmark, --toc, --output and --stdout")
+}
 if options.snapshotPath != nil && (options.paths.count != 1 || options.isHeadless || options.benchmark) {
     fail("--snapshot requires one input file and cannot be combined with headless export")
-}
-if options.snapshotPath != nil, !UIAudit.reportOnly, UIAudit.screenIsLocked {
-    fail("cannot capture a snapshot while the screen is locked")
 }
 if let output = options.outputPath ?? options.snapshotPath {
     for input in options.paths where input != "-" && CLIOptions.sameFile(input, output) {
         fail("output would overwrite the input document")
     }
+}
+if let snapshot = options.snapshotPath, !UIAudit.reportOnly {
+    // Reject invalid destinations before launching AppKit or rendering a document.
+    let parent = URL(fileURLWithPath: snapshot).deletingLastPathComponent().path
+    var directory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: parent, isDirectory: &directory), directory.boolValue else {
+        fail("snapshot directory does not exist or is not a directory: '\(parent)'")
+    }
+    if FileManager.default.fileExists(atPath: snapshot, isDirectory: &directory), directory.boolValue {
+        fail("snapshot destination is a directory: '\(snapshot)'")
+    }
+    if UIAudit.screenIsLocked { fail("cannot capture a snapshot while the screen is locked") }
 }
 guard MdvuCoreBridge.shared.isAvailable else {
     let message = "mdvu-core is missing or incompatible. Rebuild or reinstall mdvu."
@@ -65,7 +80,8 @@ if options.isHeadless {
         baseURL = nil
         defaultTitle = "Document"
         let data = FileHandle.standardInput.readDataToEndOfFile()
-        inputContent = String(decoding: data, as: UTF8.self)
+        guard let source = String(data: data, encoding: .utf8) else { fail("stdin is not valid UTF-8") }
+        inputContent = source
     }
 
     let docTitle = options.title ?? defaultTitle
@@ -79,35 +95,25 @@ if options.isHeadless {
         exit(EXIT_SUCCESS)
     }
 
-    if let rendered = MdvuCoreBridge.shared.render(
-           source: inputContent,
-           title: docTitle,
-           dialect: dialectStr,
-           theme: options.theme.rawValue,
-           fullWidth: options.fullWidth ?? false,
-           baseURL: baseURL,
-           embedEngines: options.standalone,
-           isDialectExplicit: options.isDialectExplicit,
-           enableDiagrams: options.mermaid
-       ) {
-        if let outPath = options.outputPath {
-            do {
-                try rendered.html.write(toFile: outPath, atomically: true, encoding: .utf8)
-                exit(EXIT_SUCCESS)
-            } catch {
-                fputs("mdvu: error writing output to '\(outPath)': \(error.localizedDescription)\n", stderr)
-                exit(EXIT_FAILURE)
-            }
-        } else {
-            FileHandle.standardOutput.write(Data(rendered.html.utf8))
-            exit(EXIT_SUCCESS)
-        }
-    } else {
-        fputs("mdvu: mdvu-core failed to render the document\n", stderr)
-        exit(EXIT_FAILURE)
+    guard let result = MdvuCoreBridge.shared.exportHTML(
+        source: inputContent, title: docTitle, dialect: dialectStr, theme: options.theme.rawValue,
+        fullWidth: options.fullWidth ?? false, baseURL: baseURL, embedEngines: options.standalone,
+        isDialectExplicit: options.isDialectExplicit, enableDiagrams: options.mermaid,
+        output: options.outputPath.map { URL(fileURLWithPath: $0) }
+    ) else {
+        fail("could not export HTML. Check the input and required offline engine resources")
+    }
+    do {
+        try result.get()
+        exit(EXIT_SUCCESS)
+    } catch {
+        fail("error writing output to '\(options.outputPath ?? "stdout")': \(error.localizedDescription)")
     }
 }
 
+if AppBundle.main.bundleIdentifier == "com.st.mdvu" && options.snapshotPath == nil && !UIAudit.reportOnly {
+    AppBundle.importLayoutPreferences()
+}
 let app = NSApplication.shared
 WebKitPrewarmer.prewarm()
 let delegate = AppDelegate(options: options)

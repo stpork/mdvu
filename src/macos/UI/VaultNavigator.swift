@@ -47,7 +47,8 @@ final class VaultItem: NSObject {
     let name: String
     let isDirectory: Bool
     weak var parent: VaultItem?
-    private(set) var children: [VaultItem]?
+    fileprivate(set) var children: [VaultItem]?
+    fileprivate var childScan: Operation?
 
     init(url: URL, isDirectory: Bool, parent: VaultItem? = nil) {
         let std = url.standardizedFileURL
@@ -64,6 +65,8 @@ final class VaultItem: NSObject {
     }
 
     func invalidate() {
+        childScan?.cancel()
+        childScan = nil
         children = nil
     }
 
@@ -116,8 +119,21 @@ enum VaultScanner {
     }
 
     static func scanFiles(in directory: URL, limit: Int = 5000, isCancelled: () -> Bool = { false }) -> [URL] {
-        var markdown: [URL] = []
-        var diagrams: [URL] = []
+        guard limit > 0 else { return [] }
+        // Keep the best candidates across the whole enumeration. FileManager does
+        // not promise a stable order, even when opening the same folder twice.
+        var candidates: [(url: URL, markdown: Bool)] = []
+        func precedes(_ a: URL, _ b: URL) -> Bool {
+            let comparison = a.path.localizedStandardCompare(b.path)
+            return comparison == .orderedSame ? a.path < b.path : comparison == .orderedAscending
+        }
+        func trim() {
+            guard candidates.count > limit else { return }
+            candidates.sort { a, b in
+                a.markdown == b.markdown ? precedes(a.url, b.url) : a.markdown
+            }
+            candidates.removeSubrange(limit...)
+        }
         if let iterator = FileManager.default.enumerator(
             at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
@@ -130,22 +146,21 @@ enum VaultScanner {
                         iterator.skipDescendants()
                     }
                 } else if values?.isSymbolicLink != true {
-                    if MarkdownDocument.isMarkdown(url: url) {
-                        markdown.append(url.standardizedFileURL)
-                        if markdown.count == limit { break }
-                    } else if diagrams.count < limit, isSupported(url: url) {
-                        diagrams.append(url.standardizedFileURL)
-                    }
+                    guard isSupported(url: url) else { continue }
+                    candidates.append((url.standardizedFileURL, MarkdownDocument.isMarkdown(url: url)))
+                    if candidates.count - limit >= min(limit, 512) { trim() }
                 }
             }
         }
-        return (markdown + diagrams.prefix(limit - markdown.count)).sorted {
-            $0.path.localizedStandardCompare($1.path) == .orderedAscending
-        }
+        trim()
+        return candidates.map(\.url).sorted(by: precedes)
     }
 
     static func scanChildren(of parent: VaultItem) -> [VaultItem] {
-        let dirURL = parent.url
+        childEntries(in: parent.url).map { VaultItem(url: $0.url, isDirectory: $0.directory, parent: parent) }
+    }
+
+    static func childEntries(in dirURL: URL, cancelled: () -> Bool = { false }) -> [(url: URL, directory: Bool)] {
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: dirURL,
             includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey],
@@ -154,10 +169,10 @@ enum VaultScanner {
             return []
         }
 
-        var dirs: [VaultItem] = []
-        var files: [VaultItem] = []
+        var children: [(url: URL, directory: Bool)] = []
 
         for url in entries {
+            if cancelled() { return [] }
             let name = url.lastPathComponent
             if ignoredDirectoryNames.contains(name) { continue }
 
@@ -172,17 +187,12 @@ enum VaultScanner {
                 isDir = isDirObjC.boolValue
             }
 
-            if isDir {
-                dirs.append(VaultItem(url: url, isDirectory: true, parent: parent))
-            } else if isSupported(url: url) {
-                files.append(VaultItem(url: url, isDirectory: false, parent: parent))
-            }
+            if isDir || isSupported(url: url) { children.append((url, isDir)) }
         }
-
-        dirs.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        files.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-
-        return dirs + files
+        return children.sorted { a, b in
+            if a.directory != b.directory { return a.directory }
+            return a.url.lastPathComponent.localizedStandardCompare(b.url.lastPathComponent) == .orderedAscending
+        }
     }
 }
 
@@ -339,6 +349,7 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         scanOperation = nil
         openingDirectory = false
         flatItems = []
+        rootItem?.invalidate()
         rootItem = VaultItem(url: url, isDirectory: true)
         titleLabel.stringValue = url.lastPathComponent
         titleLabel.toolTip = url.path
@@ -431,6 +442,41 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         }
     }
 
+    private func requestChildren(_ item: VaultItem) {
+        guard mode == .tree, item.isDirectory, item.children == nil, item.childScan == nil,
+              let root = rootItem else { return }
+        let directory = item.url
+        let operation = BlockOperation()
+        item.childScan = operation
+        operation.addExecutionBlock { [weak operation, weak self, weak item, weak root] in
+            guard let operation, !operation.isCancelled else { return }
+            let entries = VaultScanner.childEntries(in: directory, cancelled: { operation.isCancelled })
+            DispatchQueue.main.async {
+                guard let self, let item, let root, root === self.rootItem,
+                      item.childScan === operation, !operation.isCancelled else { return }
+                item.childScan = nil
+                guard self.mode == .tree else { return }
+                item.children = entries.map { VaultItem(url: $0.url, isDirectory: $0.directory, parent: item) }
+                let outline = self.outline
+                let selected = outline.selectedRow >= 0 ? outline.item(atRow: outline.selectedRow) as? VaultItem : nil
+                self.isProgrammaticSelection = true
+                defer { self.isProgrammaticSelection = false }
+                if item === root { outline.reloadData() }
+                else { outline.reloadItem(item, reloadChildren: true) }
+                // A selected folder is independent of the open document.
+                if let selected {
+                    let row = outline.row(forItem: selected)
+                    if row >= 0, outline.selectedRow != row {
+                        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                    }
+                } else if let url = self.selectedURL {
+                    self.selectDocument(url: url)
+                }
+            }
+        }
+        Self.scanQueue.addOperation(operation)
+    }
+
     private func findOrCreateItem(for targetURL: URL, in current: VaultItem) -> VaultItem? {
         let targetPath = targetURL.standardizedFileURL.path
         let currentPath = current.url.path
@@ -440,7 +486,7 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         }
 
         if current.isDirectory {
-            current.loadChildrenIfNeeded()
+            requestChildren(current)
             guard let children = current.children else { return nil }
 
             for child in children {
@@ -479,11 +525,11 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         if mode == .list { return item == nil ? flatItems.count : 0 }
         if item == nil {
             guard let root = rootItem else { return 0 }
-            root.loadChildrenIfNeeded()
+            requestChildren(root)
             return root.children?.count ?? 0
         }
         guard let vaultItem = item as? VaultItem, vaultItem.isDirectory else { return 0 }
-        vaultItem.loadChildrenIfNeeded()
+        requestChildren(vaultItem)
         return vaultItem.children?.count ?? 0
     }
 
@@ -495,7 +541,6 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         if mode == .list { return flatItems[index] }
         let parent = (item as? VaultItem) ?? rootItem
-        parent?.loadChildrenIfNeeded()
         guard let children = parent?.children, index < children.count else {
             fatalError("Index \(index) out of bounds")
         }

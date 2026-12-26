@@ -37,11 +37,20 @@ impl DiagramWorker {
     ) -> Option<Value> {
         let job: Value = serde_json::from_str(text).ok()?;
         let id = job["id"].as_str()?.to_owned();
-        let valid = matches!(job["renderer"].as_str(), Some("mermaid" | "plantuml"))
-            && job["source"].as_str().is_some_and(|s| s.len() <= 1_000_000)
-            && !id.is_empty();
-        if !valid || self.active.is_some() {
-            return Some(json!({"id":id,"error":"Invalid or excessive diagram request"}));
+        let error = if id.is_empty()
+            || !matches!(job["renderer"].as_str(), Some("mermaid" | "plantuml"))
+            || !job["source"].is_string()
+        {
+            Some("Invalid diagram request")
+        } else if job["source"].as_str()?.len() > 1_000_000 {
+            Some("Diagram source exceeds 1 MB")
+        } else if self.active.is_some() {
+            Some("Diagram renderer busy")
+        } else {
+            None
+        };
+        if let Some(message) = error {
+            return Some(json!({"id":id,"error":message}));
         }
         self.active = Some(job);
         self.deadline = Some(Instant::now() + Duration::from_secs(30));

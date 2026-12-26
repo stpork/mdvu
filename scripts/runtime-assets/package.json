@@ -2,20 +2,16 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@mermaid-js/mermaid-zenuml": "1.0.1",
+    "@mermaid-js/layout-elk": "13.0.0",
     "@plantuml/core": "1.2026.10",
     "@viz-js/viz": "3.32.0",
-    "@zenuml/core": "4.17.1",
     "elkjs": "0.12.2",
     "esbuild": "0.28.2",
-    "katex": "0.19.1",
-    "mermaid": "12.4.1"
+    "katex": "0.19.2",
+    "mermaid": "13.0.0"
   },
   "overrides": {
-    "@zenuml/core": "$@zenuml/core",
-    "elkjs": "$elkjs",
-    "katex": "$katex",
-    "marked": "18.4.1",
-    "dompurify": "3.5.1"
-  }
+    "elkjs": "$elkjs"
+  },
+  "packageManager": "npm@12.2.3"
 }

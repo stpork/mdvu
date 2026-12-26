@@ -127,7 +127,7 @@ When the release includes `mdvu.json`, Scoop can install the portable package:
 scoop install https://github.com/stpork/mdvu/releases/latest/download/mdvu.json
 ```
 
-The build also generates WinGet and Chocolatey submission templates. Generation does **not** publish them to the public registries; use MSI or ZIP unless a registry listing has been verified.
+The WinGet singleton manifest describes the MSI. The Scoop manifest points to the portable ZIP. The build also generates a Chocolatey submission template. Generation does **not** publish them to the public registries; use MSI or ZIP unless a registry listing has been verified.
 
 #### Option C: Portable ZIP Archive
 1. Download **`mdvu-X.Y.Z-windows-x86_64.zip`** from [Releases](https://github.com/stpork/mdvu/releases).
@@ -144,7 +144,7 @@ The build also generates WinGet and Chocolatey submission templates. Generation 
 
 # Or using the root PowerShell / CMD drivers:
 .\build.ps1
-build.cmd
+.\build.cmd
 
 # Or using Cargo directly:
 cargo build --release -p mdvu-windows --bin mdvu
@@ -167,19 +167,15 @@ cargo build --release -p mdvu-windows --bin mdvu
 
 #### If macOS blocks MDVu
 
-MDVu builds use ad-hoc signing and are distributed without Apple notarization. Download the installer from [GitHub Releases](https://github.com/stpork/mdvu/releases/latest) and compare its SHA-256 with the published `.sha256` file. After the first attempt to open MDVu, choose **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
+The release workflow signs the app and DMG with Developer ID and requires Apple notarization. Homebrew installs the same notarized universal app from the ZIP. Releases through 0.6.1 predate this workflow.
 
-To remove the quarantine attribute from this verified copy, paste the following command into Terminal and open MDVu again. For a home-folder installation, use `"$HOME/Applications/mdvu.app"` as the path.
-
-```sh
-xattr -dr com.apple.quarantine /Applications/mdvu.app
-```
-
-If macOS reports malware or a damaged app after verification, discard that copy and download the installer again.
+If macOS blocks a download, leave Gatekeeper enabled. Check the version and the published SHA-256 on [GitHub Releases](https://github.com/stpork/mdvu/releases/latest). Discard a damaged copy or a file with a mismatched checksum. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
 
 ---
 
 ### 5. Build & Install From Source
+
+For a fresh checkout, see the [development guide](AGENTS.md) for the source map, platform-specific tests and pull request workflow.
 
 Requirements: macOS 13.0+, Swift 6 / Xcode Command Line Tools (`xcode-select --install`), and the stable Rust toolchain with Cargo. Universal builds also require the `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets. Windows builds require Rust, the MSVC C++ build tools and the Windows SDK. The MSI packaging script downloads WiX 7.0.1 once and verifies its installer before each extraction.
 
@@ -259,7 +255,7 @@ cat document.md | mdvu - -o rendered.html
 # Extract Table of Contents as JSON structure
 mdvu README.md --toc
 
-# Headless snapshot generation (render Markdown to PNG without opening a window, macOS)
+# Capture the rendered window on an unlocked macOS desktop
 mdvu --snapshot output.png README.md
 ```
 
@@ -339,10 +335,12 @@ Open these files from Finder or Explorer, the app's Open dialog, the file naviga
 
 Browse the [verified diagram gallery](https://stpork.github.io/mdvu/diagrams/) for the source and rendered SVG of each example. PlantUML include fragments need a complete diagram to render.
 
-* **Mermaid 12.4.1**:
+* **Mermaid 13.0.0**:
   * **Core Grammars**: `flowchart`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gitGraph`, `gantt`, `pie`, `mindmap`, `quadrantChart`, `requirementDiagram`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`.
   * **Extended grammars**: Architecture, block, Cynefin, event modeling, fishbone, journey, kanban, packet, radar, Sankey, swimlane, timeline, tree view, treemap, Venn, Wardley, XY charts, use case, agent flow, and railroad diagrams, including EBNF, ABNF and PEG.
-  * **ZenUML Core 4.17.1 / Mermaid Plugin 1.0.1**: Support for concise ZenUML sequence diagrams within ````mermaid`` and standalone ````zenuml`` code blocks, sharing the same renderer and SVG cache.
+  * **ZenUML** is built in. Use a `zenuml` fence or start a `mermaid` fence with the `zenuml` directive.
+  * **JSON diagrams** draw nested objects and arrays. Start a `mermaid` fence with `json` on its own line, then provide a valid JSON document. Ordinary `json` fences remain code.
+  * **ELK layouts** are available offline. Set `config.layout` to `elk` in the diagram front matter.
   * **Requirement diagrams**: MDVu quotes unquoted `id`, `text` and `docref` field values before rendering.
 * **PlantUML 1.2026.10 (`@plantuml/core`) + Graphviz (`Viz.js 3.32.0` / Graphviz 16.1.3)**:
   * **Offline JavaScript/WebAssembly**: Executes locally through TeaVM and Viz.js in WebKit on macOS or WebView2 on Windows. **No Java runtime (JRE/JVM) or external binaries required.**
@@ -438,8 +436,9 @@ Browse the [verified diagram gallery](https://stpork.github.io/mdvu/diagrams/) f
 * [pulldown-cmark](https://github.com/raphlinus/pulldown-cmark) — MIT / Apache-2.0 (c) Raph Levien and pulldown-cmark contributors.
 * [wry](https://github.com/tauri-apps/wry) & [tao](https://github.com/tauri-apps/tao) — MIT / Apache-2.0 (c) The Tauri Programme within The Commons Conservancy.
 * [brotli-decompressor](https://github.com/dropbox/rust-brotli-decompressor) and its allocators — BSD-3-Clause, © Dropbox, Inc.
-* [Mermaid.js 12.4.1](https://github.com/mermaid-js/mermaid) — MIT (c) Knut Sveidqvist and Mermaid Contributors.
-* [ZenUML Plugin 1.0.1](https://github.com/mermaid-js/mermaid-zenuml) — MIT (c) Mermaid Contributors.
+* [Mermaid.js 13.0.0](https://github.com/mermaid-js/mermaid) — MIT (c) Knut Sveidqvist and Mermaid Contributors.
+* [Mermaid ZenUML and ELK layout modules 13.0.0](https://github.com/mermaid-js/mermaid/tree/develop/packages) — MIT (c) Mermaid Contributors.
+* [elkjs 0.12.2](https://github.com/kieler/elkjs) — EPL-2.0 or GPL-3.0-or-later.
 * [PlantUML Core 1.2026.10](https://github.com/plantuml/plantuml) — MIT (c) PlantUML Team.
 * [Viz.js 3.32.0 (Graphviz 16.1.3)](https://github.com/mdaines/viz.js) — MIT (c) Michael Daines, Graphviz Contributors.
-* [KaTeX 0.19.1](https://github.com/KaTeX/KaTeX) — MIT (c) Emily Eisenberg, Sophie Alpert, and KaTeX Contributors.
+* [KaTeX 0.19.2](https://github.com/KaTeX/KaTeX) — MIT (c) Emily Eisenberg, Sophie Alpert, and KaTeX Contributors.

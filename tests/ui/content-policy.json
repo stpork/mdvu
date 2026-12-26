@@ -1,0 +1,208 @@
+{
+  "runtime/err-002.md": {
+    "mathErrors": 1
+  },
+  "runtime/err-003.md": {
+    "mathErrors": 1
+  },
+  "runtime/err-006.md": {
+    "mathErrors": 1
+  },
+  "runtime/opt-002.md": {
+    "mathErrors": 1
+  },
+  "test-complete.md": {
+    "mathErrors": 1,
+    "missingImages": [
+      "./assets/missing-figure.svg",
+      "./assets/missing-marp-background.png",
+      "./assets/missing-marp-filtered.png",
+      "./assets/missing-marp-sized.png",
+      "./assets/missing-pandoc.png",
+      "./assets/missing-test-image.png",
+      "attachment:renderer-diagram.png"
+    ]
+  },
+  "test-heavy.md": {
+    "missingImages": [
+      "./does-not-exist-%F0%9F%9A%AB.png",
+      "docs/images/banner.svg",
+      "docs/images/screenshot-brutalist.png",
+      "docs/images/screenshot-cyberpunk.png",
+      "docs/images/screenshot-ghibli.png",
+      "docs/images/screenshot-handdrawn.png",
+      "docs/images/screenshot-main.png",
+      "docs/images/screenshot-merphis.png",
+      "docs/images/screenshot-spotless.png"
+    ]
+  },
+  "test-diagrams.md": {
+    "requireAll": true,
+    "ids": [
+      "D001",
+      "D002",
+      "D003",
+      "D004",
+      "D005",
+      "D006",
+      "D007",
+      "D008",
+      "D009",
+      "D010",
+      "D011",
+      "D012",
+      "D013",
+      "D014",
+      "D015",
+      "D016",
+      "D017",
+      "D018",
+      "D020",
+      "D021",
+      "D022",
+      "D023",
+      "D024",
+      "D025",
+      "D027",
+      "D028",
+      "D029",
+      "D030",
+      "D031",
+      "D032",
+      "D033",
+      "D034",
+      "D035",
+      "D036",
+      "D038",
+      "D039",
+      "D040",
+      "D041",
+      "D042",
+      "D043",
+      "D044",
+      "D045",
+      "D046",
+      "D047",
+      "D048",
+      "D049",
+      "D050",
+      "D051",
+      "D052",
+      "D053",
+      "D054",
+      "D055",
+      "D057",
+      "D059",
+      "D060",
+      "D063",
+      "D065",
+      "D075",
+      "D076",
+      "D077",
+      "D078",
+      "D079",
+      "D080",
+      "D090",
+      "D091",
+      "D092",
+      "D093",
+      "D100",
+      "D101",
+      "D102",
+      "D103",
+      "D104",
+      "D105",
+      "D106",
+      "D110",
+      "D111",
+      "D112",
+      "D113",
+      "D114",
+      "D115",
+      "D116",
+      "D117",
+      "D118",
+      "D119"
+    ],
+    "labels": {
+      "D028": [
+        "Discover",
+        "Search topic",
+        "Reader"
+      ],
+      "D032": [
+        "Editor",
+        "PublishDocument",
+        "DocumentPublished",
+        "Viewer"
+      ],
+      "D044": [
+        "Mermaid 13.0.0",
+        "PlantUML 1.2026.10"
+      ],
+      "D051": [
+        "host",
+        "scheme",
+        "path"
+      ],
+      "D059": [
+        "13.0.0",
+        "1.2026.10"
+      ],
+      "D077": [
+        "term",
+        "expression"
+      ],
+      "D079": [
+        "local-part",
+        "domain",
+        "ALPHA"
+      ],
+      "D091": [
+        "Source Port",
+        "Destination Port"
+      ],
+      "D113": [
+        "13.0.0"
+      ],
+      "D116": [
+        "README.md",
+        "Mermaid",
+        "PlantUML",
+        "offline"
+      ],
+      "D117": [
+        "reader",
+        "MDVu",
+        "layouts",
+        "layered",
+        "elk"
+      ],
+      "D118": [
+        "Writer",
+        "MDVu",
+        "Opens a file"
+      ],
+      "D119": [
+        "Diagram rendering",
+        "Reader",
+        "Worker",
+        "Source",
+        "SVG",
+        "Preview"
+      ]
+    }
+  },
+  "runtime/plantuml-stdlib.md": {
+    "requireAll": true,
+    "ids": []
+  },
+  "runtime/dependency-upgrades.md": {
+    "requireAll": true,
+    "ids": [
+      "D092",
+      "D093",
+      "D116"
+    ]
+  }
+}

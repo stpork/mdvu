@@ -5,6 +5,31 @@ import WebKit
 @testable import mdvu
 
 struct SharedRegressionTests {
+    @Test func importsPreviousViewerLayoutOnlyOnce() throws {
+        let previous = UUID().uuidString
+        let current = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: current))
+        defer {
+            defaults.removePersistentDomain(forName: current)
+            defaults.removePersistentDomain(forName: previous)
+        }
+        let frame = "NSWindow Frame mdvu.mainWindow.unzoomed"
+        defaults.setPersistentDomain(["layout.fullWidth": true, "layout.sidebarVisible": true,
+                                      "layout.fileNavigatorVisible": false, "other": true,
+                                      frame: "20 40 800 600 0 0 1440 900 "], forName: previous)
+        defaults.set(false, forKey: "layout.fullWidth")
+        AppBundle.importLayoutPreferences(defaults, from: previous)
+        #expect(!defaults.bool(forKey: "layout.fullWidth"))
+        #expect(defaults.bool(forKey: "layout.sidebarVisible"))
+        #expect(defaults.object(forKey: "layout.fileNavigatorVisible") as? Bool == false)
+        #expect(defaults.string(forKey: frame) == "20 40 800 600 0 0 1440 900 ")
+        #expect(defaults.object(forKey: "other") == nil)
+        defaults.removeObject(forKey: "layout.sidebarVisible")
+        AppBundle.importLayoutPreferences(defaults, from: previous)
+        #expect(defaults.object(forKey: "layout.sidebarVisible") == nil)
+        #expect(defaults.persistentDomain(forName: previous)?["layout.fullWidth"] as? Bool == true)
+    }
+
     @Test func crlfFrontmatterAndTruncatedHeader() {
         for nl in ["\n", "\r\n"] {
             let source = "---\(nl)dialect: obsidian\(nl)---\(nl)[[Target]]"
@@ -64,6 +89,67 @@ struct SharedRegressionTests {
         #expect(safe as? Bool == true)
         #expect(try await view.evaluateJavaScriptValue("getComputedStyle(document.getElementById('audit-style')).color") as? String == "rgb(1, 2, 3)")
     }
+    @MainActor @Test func headingFragmentsAndBoundedSearchSurviveRepeatedEdits() async throws {
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 820, height: 600))
+        let body = """
+        <h1>İSTANBUL</h1><h1>ΟΣ</h1><h1>A<sup class="footnote-reference">1</sup></h1>
+        <h1 id="percent%20id">Exact</h1><h2>My Header</h2>
+        <a id="encoded" href="#percent%2520id">exact</a>
+        <p>cross <em>format</em></p><p id="repeated">\(String(repeating: "row ", count: 10000))</p>
+        """
+        view.loadHTMLString(HTMLDocument.make(body: body, title: "Links", theme: .light), baseURL: nil)
+        defer { view.stopLoading() }
+        try await ready(view)
+        let result = try await view.evaluateJavaScriptValue("""
+        (() => {
+          const ids = [...document.querySelectorAll('h1,h2')].map(h=>h.id);
+          const click = new MouseEvent('click',{bubbles:true,cancelable:true});
+          document.getElementById('encoded').dispatchEvent(click);
+          const exact = click.defaultPrevented && document.querySelector('#encoded').hash==='#percent%2520id';
+          const fallback = window.__mdvuScrollToFragment('My Header',false);
+          const find = window.__mdvuFind;
+          const hits = find.search('row');
+          const bounded = document.querySelectorAll('.find-match').length<=128;
+          const last = find.previous().current;
+          const first = find.next().current;
+          const split = find.search('cross format').count;
+          find.clear();
+          const restored = document.querySelector('#repeated').textContent==='row '.repeat(10000);
+          document.querySelector('#repeated').textContent='updated';
+          const refreshed = find.search('updated').count;
+          find.clear();
+          return [ids.join('|'),exact,fallback,hits.count,bounded,last,first,split,restored,refreshed].join(',');
+        })()
+        """) as? String
+        #expect(result == "istanbul|ος|a|percent%20id|my-header,true,true,10000,true,10000,1,1,true,1")
+    }
+
+    @MainActor @Test func findKeepsLongMixedTextIntactAroundTemporaryMarks() async throws {
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        view.loadHTMLString(HTMLDocument.make(body: "<p id='mixed'>Search</p>", title: "Find", theme: .light), baseURL: nil)
+        defer { view.stopLoading() }
+        try await ready(view)
+        let intact = try await view.evaluateJavaScriptValue("""
+        (()=>{
+          const p=document.getElementById('mixed');
+          const gap='a'.repeat(2047)+'🦊'+' αβ привет '.repeat(4000);
+          const text='hit'+gap+'hit'+gap;
+          p.textContent=text;
+          const original=p.firstChild, find=window.__mdvuFind;
+          const hits=find.search('hit');
+          const pieces=[...p.childNodes].filter(n=>n.nodeType===Node.TEXT_NODE);
+          const bounded=pieces.every(n=>n.length<=2048 && !/[\\uD800-\\uDFFF]/u.test(n.data));
+          const current=find.previous().current;
+          const highlighted=p.querySelector('.find-current')===p.querySelectorAll('mark')[1];
+          const same=p.textContent===text;
+          find.clear();
+          return hits.count===2 && current===2 && highlighted && bounded && same
+            && p.childNodes.length===1 && p.firstChild===original && original.data===text;
+        })()
+        """)
+        #expect(intact as? Bool == true)
+    }
+
     @MainActor @Test func articleReplacementReleasesObserversAndPreservesIDs() async throws {
         let config = WKWebViewConfiguration()
         config.userContentController.addUserScript(WKUserScript(source: """
@@ -390,33 +476,56 @@ extension SharedRegressionTests {
             if !web.isLoading, let ready = try? await web.evaluateJavaScriptValue("!!window.__mdvuCaptureReadingAnchor"), ready as? Bool == true { break }
             try await Task.sleep(for: .milliseconds(30))
         }
-        _ = try await web.evaluateJavaScriptValue("window.requestAnimationFrame=cb=>setTimeout(()=>cb(performance.now()),16);document.documentElement.style.scrollBehavior='auto';const target=document.querySelectorAll('h2')[20];target.id='reading-target';target.scrollIntoView({block:'center',behavior:'instant'});window.auditRuntime=42;true")
-        // content-visibility refines offscreen heights after the first jump.
-        // Wait for a text block at the centre instead of sampling a margin.
-        var anchorReady = false
+        _ = try await web.evaluateJavaScriptValue("""
+            window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+            document.documentElement.style.scrollBehavior = 'auto';
+            window.auditRuntime = 42;
+            window.auditTarget = document.querySelectorAll('h2')[20];
+            window.auditTarget.scrollIntoView({block: 'center', behavior: 'instant'});
+            true
+            """)
+        // A hit test may still see the pre-layout position of a lazy block.
+        // Require two centred samples of this heading, without changing its ID
+        // or running a second hit test inside the native capture operation.
+        var centeredSamples = 0
         for _ in 0..<100 {
-            if try await web.evaluateJavaScriptValue("!!document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('p,h2')") as? Bool == true { anchorReady = true; break }
-            _ = try await web.evaluateJavaScriptValue("document.getElementById('reading-target').scrollIntoView({block:'center',behavior:'instant'});true")
             try await Task.sleep(for: .milliseconds(20))
+            let centered = try await web.evaluateJavaScriptValue("""
+                (() => {
+                    const el = window.auditTarget;
+                    const rect = el.getBoundingClientRect();
+                    if (Math.abs(rect.top + rect.height / 2 - innerHeight / 2) <= 2 &&
+                        document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('h2') === el) {
+                        return true;
+                    }
+                    el.scrollIntoView({block: 'center', behavior: 'instant'});
+                    return false;
+                })()
+                """)
+            centeredSamples = centered as? Bool == true ? centeredSamples + 1 : 0
+            if centeredSamples == 2 { break }
         }
-        try #require(anchorReady)
-        // Observe the element actually captured by the zoom operation. Lazy
-        // layout can move another paragraph into the centre between IPC calls.
-        _ = try await web.evaluateJavaScriptValue("window.auditCaptureNative=window.__mdvuCaptureReadingAnchor;window.__mdvuCaptureReadingAnchor=()=>{const anchor=document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('p,h2');if(anchor){document.getElementById('reading-target')?.removeAttribute('id');anchor.id='reading-target'}window.auditCapture={picked:anchor?.outerHTML.slice(0,180),width:innerWidth,height:innerHeight,y:scrollY,ratio:!anchor,target:anchor?anchor.getBoundingClientRect().top/innerHeight:scrollY/Math.max(1,document.scrollingElement.scrollHeight-innerHeight)};return window.auditCaptureNative()};true")
+        try #require(centeredSamples == 2)
+        let position = "window.auditTarget.getBoundingClientRect().top / innerHeight"
+        let before = try #require(try await web.evaluateJavaScriptValue(position) as? Double)
+        let previousToken = try #require(try await web.evaluateJavaScriptValue("window.__mdvuReadingAnchorSettled || 0") as? Int)
         controller.applyPageZoom(1.1)
         controller.applyPageZoom(1.2)
         controller.applyPageZoom(1.5)
         for _ in 0..<100 where abs(web.pageZoom - 1.5) > 0.001 { try await Task.sleep(for: .milliseconds(20)) }
+        var restored = false
         for _ in 0..<100 {
-            if let settled = try? await web.evaluateJavaScriptValue("window.__mdvuReadingAnchorSettled > 0"), settled as? Bool == true { break }
+            if try await web.evaluateJavaScriptValue("window.__mdvuReadingAnchorSettled > \(previousToken)") as? Bool == true {
+                restored = true
+                break
+            }
             try await Task.sleep(for: .milliseconds(20))
         }
+        #expect(restored)
         #expect(abs(web.pageZoom - 1.5) < 0.001)
         #expect(abs(controller.effectiveZoom - 1.5) < 0.001)
-        let before = try await web.evaluateJavaScriptValue("window.auditCapture.target")
-        let after = try await web.evaluateJavaScriptValue("window.auditCapture.ratio?scrollY/Math.max(1,document.scrollingElement.scrollHeight-innerHeight):document.getElementById('reading-target').getBoundingClientRect().top/innerHeight")
-        let diagnostic = try? await web.evaluateJavaScriptValue("JSON.stringify({capture:window.auditCapture,width:innerWidth,height:innerHeight,y:scrollY,settled:window.__mdvuReadingAnchorSettled,target:document.getElementById('reading-target').getBoundingClientRect().top/innerHeight})")
-        #expect(abs((after as? Double ?? -10) - (before as? Double ?? 10)) < 0.02, "\(String(describing: diagnostic))")
+        let after = try #require(try await web.evaluateJavaScriptValue(position) as? Double)
+        #expect(abs(after - before) < 0.02, "Heading moved from \(before) to \(after)")
         #expect(try await web.evaluateJavaScriptValue("window.auditRuntime") as? Int == 42)
     }
 }
