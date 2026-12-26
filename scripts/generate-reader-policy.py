@@ -24,8 +24,17 @@ def emit(path, source):
         file.write_text(header + source)
 
 
+document_policy = (root / "assets/document-policy.html").read_text(encoding="utf-8")
+if 'http-equiv="Content-Security-Policy"' not in document_policy or "'nonce-__NONCE__'" not in document_policy:
+    raise SystemExit("Expected a nonce-based Content Security Policy in assets/document-policy.html")
+
 languages = '\n'.join(f'        "{ext}": "{lang}",' for ext, lang in diagrams.items())
 emit("src/macos/ReaderPolicy.swift", f'''import Foundation
+
+extension HTMLDocument {{
+    // Embedded from assets/document-policy.html so missing bundle resources cannot disable CSP.
+    static let documentPolicy = {json.dumps(document_policy, ensure_ascii=False)}
+}}
 
 extension MarkdownDocument {{
     static let supportedExtensions: Set<String> = {json.dumps(markdown)}

@@ -10,7 +10,6 @@ let package = Package(
             name: "mdvu",
             path: "src/macos",
             resources: [
-                .process("../../assets/document-policy.html"),
                 .process("../../assets/diagram-renderer.js"),
                 .process("../../assets/sidebar-policy.json"),
                 .process("../../assets/toc-tree.js"),

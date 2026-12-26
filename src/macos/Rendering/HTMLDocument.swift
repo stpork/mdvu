@@ -14,7 +14,7 @@ enum HTMLDocument {
         return """
         <!doctype html><html class="\(fullWidth ? "full-width" : "")" data-theme="\(theme.rawValue)"><head><meta charset="utf-8">
         \(generationTag)
-        \(ResourceLoader.documentPolicy.replacingOccurrences(of: "__NONCE__", with: nonce))
+        \(documentPolicy.replacingOccurrences(of: "__NONCE__", with: nonce))
         \(baseTag)
         <meta name="viewport" content="width=device-width,initial-scale=1"><title>\(HTML.escape(title))</title>
         <style>\(ResourceLoader.markdownCSS)</style>
@@ -43,7 +43,6 @@ enum ResourceLoader {
 
     static let markdownCSS: String = MdvuCoreBridge.shared.markdownCSS ?? ""
     static let appJavaScript: String = MdvuCoreBridge.shared.appJavaScript ?? ""
-    static let documentPolicy = text("document-policy", "html")
     static let tocTreeJavaScript = text("toc-tree", "js")
     static let sidebarPolicyJSON = text("sidebar-policy", "json")
     static let diagramRendererJavaScript = text("diagram-renderer", "js")

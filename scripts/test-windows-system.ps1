@@ -130,7 +130,12 @@ public static class MdvuCapture {
         $UISource = "window.__mdvuWarmPasses=$WarmPasses;" + [Environment]::NewLine + $UISource
         if ($TimerOnly) { $UISource = "window.__mdvuTimingMode='timer';window.requestAnimationFrame=callback=>setTimeout(()=>callback(performance.now()),16);" + $UISource }
         $UISource = [IO.File]::ReadAllText((Resolve-Path 'tests/ui/content-policy.js').Path) + [Environment]::NewLine + $UISource
-        $Policies = [IO.File]::ReadAllText((Resolve-Path 'tests/ui/content-policy.json').Path) | ConvertFrom-Json -AsHashtable
+        # Windows PowerShell 5.1 lacks ConvertFrom-Json -AsHashtable.
+        $PolicyData = [IO.File]::ReadAllText((Resolve-Path 'tests/ui/content-policy.json').Path) | ConvertFrom-Json
+        $Policies = @{}
+        foreach ($Property in $PolicyData.PSObject.Properties) {
+            $Policies[$Property.Name] = $Property.Value
+        }
         $ExpectedErrors = [IO.File]::ReadAllText((Resolve-Path 'tests/ui/expected-diagram-errors.json').Path) | ConvertFrom-Json
         $ControlFixtures = [IO.File]::ReadAllText((Resolve-Path 'tests/ui/control-fixtures.json').Path) | ConvertFrom-Json
         foreach ($Fixture in $Fixtures) {

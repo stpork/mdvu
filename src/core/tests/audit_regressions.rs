@@ -471,6 +471,38 @@ fn wiki_links_folding_and_toc_preserve_intent() {
 }
 
 #[test]
+fn raw_headings_span_lines_but_ignore_commented_markup() {
+    let source = "<!-- <h1>Hidden</h1> -->\n\n<div>\n<!--\n<h1>Hidden too</h1>\n-->\n<h1 id='intro'>\nTitle &amp; <em>more</em>\n</h1>\n<H2>Visible</H2>\n</div>\n\n<!-- <h1>Unclosed</h1>";
+    let doc = body(source);
+    assert_eq!(doc.title.as_deref(), Some("Title & more"));
+    for entries in [
+        doc.toc,
+        markdown_toc(source, MarkdownDialect::Obsidian, false),
+    ] {
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].id, "intro");
+        assert_eq!(entries[0].title, "Title & more");
+        assert_eq!(entries[1].title, "Visible");
+    }
+}
+
+#[test]
+fn obsidian_targets_are_literal_even_with_inline_extensions() {
+    let html = body("[[H~2~O]] [[A^2^|alias]] [[$name$]] ![[H~2~O.png]] H~2~O $x$ $[[y]]$").body;
+    for attr in [
+        r#"href="H~2~O.md""#,
+        r#"href="A^2^.md""#,
+        r#"href="$name$.md""#,
+        r#"src="H~2~O.png""#,
+    ] {
+        assert!(html.contains(attr), "{html}");
+    }
+    assert!(html.contains("H<sub>2</sub>O"));
+    assert_eq!(html.matches("math-inline").count(), 2);
+    assert!(!html.contains("y.md"));
+}
+
+#[test]
 fn toc_only_matches_full_render_and_ffi() {
     let source = "# Same {#custom}\n\n# Same\n\n## Other {#custom}\n\n# Å **ä** \x60b\x60 \0 ![pic](file)\n\n~~~\n# no\n~~~";
     let entries = markdown_toc(source, MarkdownDialect::Obsidian, false);

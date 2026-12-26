@@ -457,11 +457,21 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
                 item.childScan = nil
                 guard self.mode == .tree else { return }
                 item.children = entries.map { VaultItem(url: $0.url, isDirectory: $0.directory, parent: item) }
+                let outline = self.outline
+                let selected = outline.selectedRow >= 0 ? outline.item(atRow: outline.selectedRow) as? VaultItem : nil
                 self.isProgrammaticSelection = true
-                if item === root { self.outline.reloadData() }
-                else { self.outline.reloadItem(item, reloadChildren: true) }
-                self.isProgrammaticSelection = false
-                if let url = self.selectedURL { self.selectDocument(url: url) }
+                defer { self.isProgrammaticSelection = false }
+                if item === root { outline.reloadData() }
+                else { outline.reloadItem(item, reloadChildren: true) }
+                // A selected folder is independent of the open document.
+                if let selected {
+                    let row = outline.row(forItem: selected)
+                    if row >= 0, outline.selectedRow != row {
+                        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                    }
+                } else if let url = self.selectedURL {
+                    self.selectDocument(url: url)
+                }
             }
         }
         Self.scanQueue.addOperation(operation)

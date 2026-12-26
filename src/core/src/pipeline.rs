@@ -421,7 +421,7 @@ impl MarkdownPipeline {
 
         let mut value = Self::preprocess_frontmatter(source);
         value = apply(value, Self::preprocess_admonitions);
-        value = apply(value, Self::preprocess_math);
+        value = apply(value, |s| Self::preprocess_math(s, dialect));
         value = apply(value, |s| Self::preprocess_extensions(s, dialect));
         (value, dialect)
     }
@@ -473,11 +473,16 @@ impl MarkdownPipeline {
                     "<p class=\"toc-placeholder\"><a href=\"#mdvu-toc-panel\">Table of Contents</a></p>\n".to_string()
                 });
             }
-            if inline {
-                value = apply(value, Self::preprocess_inline_markup)
-            }
-            if wiki {
-                value = apply(value, Self::preprocess_obsidian)
+            if wiki && value.contains("[[") {
+                value = apply(value, Self::preprocess_obsidian);
+                if inline {
+                    // Protect generated links just like ordinary Markdown links.
+                    return apply(value, |s| {
+                        CodeFenceScanner::process_cow(s, Self::preprocess_inline_markup)
+                    });
+                }
+            } else if inline {
+                value = apply(value, Self::preprocess_inline_markup);
             }
             value
         })
@@ -890,7 +895,7 @@ impl MarkdownPipeline {
         }
     }
 
-    fn preprocess_math(source: &str) -> Cow<'_, str> {
+    fn preprocess_math(source: &str, dialect: MarkdownDialect) -> Cow<'_, str> {
         if !FastScan::count_ascii(source, b'$', 2) {
             return Cow::Borrowed(source);
         }
@@ -899,17 +904,32 @@ impl MarkdownPipeline {
             if !FastScan::count_ascii(chunk, b'$', 2) {
                 return Cow::Borrowed(chunk);
             }
-            Self::scan_math_in_chunk(chunk)
+            Self::scan_math_in_chunk(chunk, dialect)
         })
     }
 
-    fn scan_math_in_chunk(chunk: &str) -> Cow<'_, str> {
+    fn scan_math_in_chunk(chunk: &str, dialect: MarkdownDialect) -> Cow<'_, str> {
         let bytes = chunk.as_bytes();
+        // A filename may contain dollars. A formula opened before a link-like
+        // sequence still owns its contents, e.g. $[[x]]$.
+        let mut links = (dialect == MarkdownDialect::Obsidian && chunk.contains("[["))
+            .then(|| OBSIDIAN_WIKILINK_RE.find_iter(chunk).peekable());
         let (mut cursor, mut copied) = (0, 0);
         let mut display_prefix_end = 0;
         let mut display_line_is_blank = true;
         let mut output: Option<String> = None;
         while cursor < bytes.len() {
+            if bytes[cursor] == b'[' {
+                if let Some(links) = &mut links {
+                    while links.peek().is_some_and(|m| m.start() < cursor) {
+                        links.next();
+                    }
+                    if let Some(link) = links.next_if(|m| m.start() == cursor) {
+                        cursor = link.end();
+                        continue;
+                    }
+                }
+            }
             if bytes[cursor] == b'\\' {
                 cursor += 2;
                 continue;

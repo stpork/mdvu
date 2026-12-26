@@ -23,7 +23,7 @@ The Python suite also runs the Node tests, checks generated reader policy and ve
 | Reading, search, diagrams and styles | `assets/`, `tests/ui/` and `tests/fixtures/`. Check both WebKit and WebView2 when changing shared behavior. |
 | macOS | `src/macos/` and `tests/macos/`. AppKit owns windows and commands. SwiftPM bundles the WebKit resources. |
 | Windows | `src/windows/`, `packaging/windows/` and `scripts/test-windows-*.ps1`. The native host and browser shell share the UI. |
-| File types and reader policy | Edit `scripts/reader-policy.json` and run `python3 scripts/generate-reader-policy.py`. Check associations on both platforms. |
+| File types and reader policy | Edit `scripts/reader-policy.json` or `assets/document-policy.html` and run `python3 scripts/generate-reader-policy.py`. Check associations on both platforms. |
 | Offline engines | Use [the renderer update procedure](ARCHITECTURE.md#updating-embedded-renderers). Keep the locks, manifest, adapters and `assets/*.br` together. |
 
 ## macOS

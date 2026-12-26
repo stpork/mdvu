@@ -99,6 +99,8 @@ static DISALLOWED_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?s)<(/?)((?i-u:script|iframe|textarea|title|xmp|noembed|noframes|plaintext))([/ \t\r\n][^>]*|)>"#).unwrap()
 });
 
+static HTML_COMMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)<!--.*?(?:-->|\z)").unwrap());
 static HTML_HEADING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)<[hH]([1-6])([ \t\r\n][^>]*)?>(.*?)</[hH]([1-6])[ \t\r\n]*>").unwrap()
 });
@@ -171,6 +173,7 @@ fn linkify_text<'a>(finder: &linkify::LinkFinder, text: CowStr<'a>) -> Event<'a>
 
 #[derive(Default)]
 struct Headings {
+    html_block: String,
     level: Option<HeadingLevel>,
     text: String,
     explicit: Option<String>,
@@ -198,8 +201,19 @@ impl Headings {
                 let explicit = self.explicit.take();
                 self.insert(level as u8, title, explicit);
             }
-            Event::Html(raw) if raw.contains("<h") || raw.contains("<H") => {
-                for caps in HTML_HEADING.captures_iter(raw) {
+            // pulldown-cmark can split a raw heading (or a comment) across lines.
+            Event::Html(raw)
+                if !self.html_block.is_empty()
+                    || raw.contains("<h")
+                    || raw.contains("<H")
+                    || raw.contains("<!--") =>
+            {
+                self.html_block.push_str(raw);
+            }
+            Event::End(TagEnd::HtmlBlock) if !self.html_block.is_empty() => {
+                let block = std::mem::take(&mut self.html_block);
+                let visible = HTML_COMMENT.replace_all(&block, "");
+                for caps in HTML_HEADING.captures_iter(&visible) {
                     if caps[1] != caps[4] {
                         continue;
                     }

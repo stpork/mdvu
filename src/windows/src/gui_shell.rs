@@ -55,7 +55,8 @@ pub fn build_gui_html(
         r##"
 <div id="mdvu-app">
   <!-- Top Unified Toolbar -->
-  <header id="mdvu-toolbar">\n    <button hidden id="watch-status" title="Reload and retry file monitoring">Auto-reload off · Retry</button>
+  <header id="mdvu-toolbar">
+    <button hidden id="watch-status" title="Reload and retry file monitoring">Auto-reload off · Retry</button>
     <div class="toolbar-group">
       <button id="btn-back" class="toolbar-btn" title="Go back (Alt+Left / Ctrl+[)" {back_disabled}>
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>

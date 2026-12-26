@@ -28,8 +28,12 @@ struct DocumentLoadState {
         return render
     }
 
+    func accepts(_ generation: Int) -> Bool {
+        generation == render && !failed
+    }
+
     mutating func finish(_ generation: Int) -> Bool {
-        guard generation == render, !isReady, !failed else { return false }
+        guard accepts(generation), !isReady else { return false }
         readyRender = generation
         pending = nil
         shellAvailable = true

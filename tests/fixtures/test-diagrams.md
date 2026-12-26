@@ -1,6 +1,6 @@
 # Supported diagram catalogue
 
-A catalogue of offline diagram types and layout variants. Stable case IDs keep earlier comparisons reproducible. The first 73 examples form the historical cross-app comparison.
+A catalogue of offline diagram types and layout variants. Stable case IDs keep earlier comparisons reproducible. The [historical cross-app comparison](https://stpork.github.io/mdvu/data/test-diagrams.md) uses a separate set of 73 examples.
 
 Mermaid 13.0.0 · built-in ZenUML · PlantUML Core 1.2026.10 · C4-PlantUML 2.14.0 · ArchiMate 3.2.2.
 

@@ -8,6 +8,7 @@ struct AuditRegressionTests {
         var state = DocumentLoadState()
         let first = state.beginRender()
         let second = state.beginRender()
+        #expect(!state.accepts(first) && state.accepts(second))
         let completed = state.finish(second)
         let staleCompletion = state.finish(first)
         let staleFailure = state.fail(first)
@@ -17,13 +18,45 @@ struct AuditRegressionTests {
         let failed = state.fail(second)
         #expect(recover && failed)
         #expect(!state.shellAvailable && state.failed)
+        #expect(!state.accepts(second))
         let lateCompletion = state.finish(second)
         #expect(!lateCompletion)
         let retry = state.beginRender()
+        #expect(state.accepts(retry))
         let retried = state.finish(retry)
         let repeated = state.recoverProcess(at: 110)
         let later = state.recoverProcess(at: 131)
         #expect(retried && !repeated && later)
+    }
+
+    @MainActor @Test func expandingAnUnloadedFolderKeepsItSelected() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let nested = directory.appendingPathComponent("Notes")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appendingPathComponent("a.md")
+        for file in [first, nested.appendingPathComponent("b.md")] {
+            try "# Note".write(to: file, atomically: true, encoding: .utf8)
+        }
+        let nav = VaultNavigatorView()
+        let outlines = nav.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSOutlineView }
+        let outline = try #require(outlines.first)
+        var opened: [URL] = []
+        nav.onFileSelected = { opened.append($0) }
+        nav.openDirectory(directory) { _ in }
+        nav.setRoot(documentURL: first)
+        nav.setMode(.tree)
+        for _ in 0..<200 where outline.selectedRow < 0 { try await Task.sleep(for: .milliseconds(10)) }
+        let folder = try #require(nav.rootItem?.children?.first(where: { $0.isDirectory }))
+        #expect(folder.children == nil)
+        let row = outline.row(forItem: folder)
+        try #require(row >= 0)
+        outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        outline.expandItem(folder)
+        for _ in 0..<200 where folder.children == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(folder.children?.count == 1)
+        #expect(outline.selectedRow == outline.row(forItem: folder))
+        #expect(opened.isEmpty)
     }
 
     @MainActor @Test func unifiedNavigatorModesPreserveRootAndSelection() async throws {

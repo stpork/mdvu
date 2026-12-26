@@ -630,7 +630,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         let scrollScript = preserveScroll && restoredEntry == nil ? Self.measureScrollJS : nil
         let generation = loadState.beginRender()
         let render: (Any?) -> Void = { [weak self] position in
-            guard let self, self.loadState.render == generation else { return }
+            guard let self, self.loadState.accepts(generation) else { return }
             self.render(documentURL, position: position, restoring: restoredEntry)
         }
         if let scrollScript { webView.evaluateJavaScript(scrollScript) { position, _ in render(position) } } else { render(nil) }
@@ -656,10 +656,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
 
         if position == nil, let eagerTask = EagerDocumentLoader.take(for: url) {
             Task { @MainActor [weak self] in
-                guard self?.loadState.render == generation else { return }
+                guard self?.loadState.accepts(generation) == true else { return }
                 do {
                     let rendered = try await eagerTask.value
-                    guard let self, self.loadState.render == generation else { return }
+                    guard let self, self.loadState.accepts(generation) else { return }
                     self.currentDialect = rendered.dialect
                     let html = HTMLDocument.make(body: rendered.body, title: rendered.title ?? url.lastPathComponent, theme: theme, fullWidth: fullWidth, baseURL: url.deletingLastPathComponent(), generation: generation)
                     self.isRestoringDocumentZoom = true
@@ -668,7 +668,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                     self.loadRenderedHTML(html, baseURL: url.deletingLastPathComponent())
                     self.profiler.mark("html.loaded")
                 } catch {
-                    guard let self, self.loadState.render == generation else { return }
+                    guard let self, self.loadState.accepts(generation) else { return }
                     self.isRestoringDocumentZoom = false
                     self.showDocumentReadFailure(error)
                 }
@@ -697,7 +697,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                 let html = HTMLDocument.make(body: rendered.body, title: rendered.title ?? url.lastPathComponent, theme: theme, fullWidth: fullWidth, baseURL: url.deletingLastPathComponent(), generation: generation)
                 let renderedDialect = rendered.dialect
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.loadState.render == generation else { return }
+                    guard let self, self.loadState.accepts(generation) else { return }
                     self.currentDialect = renderedDialect
                     self.isRestoringDocumentZoom = true
                     self.pendingScrollRatio = scrollRatio
@@ -707,7 +707,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                 }
             } catch {
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.loadState.render == generation else { return }
+                    guard let self, self.loadState.accepts(generation) else { return }
                     self.isRestoringDocumentZoom = false
                     self.showDocumentReadFailure(error)
                 }
@@ -718,6 +718,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     }
 
     private func loadRenderedHTML(_ html: String, baseURL: URL?) {
+        guard !isTornDown, !loadState.failed else { return }
         if loadState.shellAvailable && !webView.isLoading {
             let generation = loadState.render
             webView.callAsyncJavaScript("""
@@ -738,7 +739,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                 document.querySelector('article').replaceChildren(contents);
                 window.__mdvuInitArticle?.();
                 """, arguments: ["html": html], in: nil, in: .page) { [weak self] result in
-                    guard let self, self.loadState.render == generation else { return }
+                    guard let self, self.loadState.accepts(generation) else { return }
                     switch result {
                     case .success: self.documentContentReady(generation: generation)
                     case .failure:
@@ -1095,21 +1096,21 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         if let query = searchField?.stringValue, !query.isEmpty { performFind(query) }
         if options.snapshotPath != nil, auditScript == nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-                guard let self, self.loadState.render == generation,
+                guard let self, self.loadState.accepts(generation),
                       self.scheduledSnapshotGeneration != generation else { return }
                 self.profiler.mark("snapshot.preparationDeadline")
                 self.captureSnapshotIfRequested()
             }
         }
         webView.evaluateJavaScript("!!document.querySelector('.math-inline,.math-display')") { [weak self] value, _ in
-            guard let self, self.loadState.render == generation else { return }
+            guard let self, self.loadState.accepts(generation) else { return }
             if value as? Bool == true, !self.loadedRuntimes.contains("katex") {
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     let script = ResourceLoader.katexJavaScript
                     DispatchQueue.main.async { [weak self] in
-                        guard let self, self.loadState.render == generation else { return }
+                        guard let self, self.loadState.accepts(generation) else { return }
                         self.webView.evaluateJavaScript(script) { [weak self] _, error in
-                            guard let self, self.loadState.render == generation else { return }
+                            guard let self, self.loadState.accepts(generation) else { return }
                             if error == nil { self.loadedRuntimes.insert("katex") }
                             self.finishInitialRender(generation: generation)
                         }
@@ -1128,7 +1129,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
               """
             : "await window.__mdvuRenderDiagrams?.();"
         webView.callAsyncJavaScript("window.__mdvuRenderMath?.(); \(imagePreparation) return true;", arguments: [:], in: nil, in: .page) { [weak self] result in
-            guard let self, self.loadState.render == generation else { return }
+            guard let self, self.loadState.accepts(generation) else { return }
             if takeSnapshot, self.scheduledSnapshotGeneration != generation,
                case .failure(let error) = result {
                 fail("could not prepare the snapshot: \(error.localizedDescription)")
@@ -1147,7 +1148,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [weak self] in
-            guard let self, !self.isTornDown, self.loadState.render == generation else { return }
+            guard let self, !self.isTornDown, self.loadState.accepts(generation) else { return }
             self.writeSnapshot(to: path)
         }
     }
@@ -1286,7 +1287,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         if message.name == "diagramRender", !isTornDown, message.frameInfo.isMainFrame, let request = message.body as? [String: Any] {
             let generation = loadState.render
             DiagramRenderingService.shared.submit(owner: diagramOwner, request: request) { [weak self] result in
-                guard let self, !self.isTornDown, self.loadState.render == generation,
+                guard let self, !self.isTornDown, self.loadState.accepts(generation),
                       let data = try? JSONSerialization.data(withJSONObject: result), let json = String(data: data, encoding: .utf8) else { return }
                 self.webView.evaluateJavaScript("window.__mdvuDiagramResult?.(\(json)); void 0", completionHandler: nil)
             }

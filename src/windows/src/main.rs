@@ -292,6 +292,7 @@ pub enum UserEvent {
     WatchedChange(u64, PathBuf),
     WatchStatus(bool),
     Delivered(u64, bool),
+    RetryDelivery(u64, Arc<String>),
     OpenFile(PathBuf),
     OpenFileWithFragment(PathBuf, Option<String>, Option<u64>),
     OpenRelativePath(PathBuf, Option<String>),
@@ -395,7 +396,6 @@ struct AppState {
     history_truncate_from: Option<usize>,
     vault_root: Option<PathBuf>,
     vault_dirty: bool,
-    recovering: bool,
     vault_items: Vec<navigator::VaultItem>,
     navigator_loading: bool,
     current_title: String,
@@ -523,23 +523,52 @@ impl DocumentUpdate<'_> {
     fn send(&self, webview: &wry::WebView, proxy: &tao::event_loop::EventLoopProxy<UserEvent>) {
         let mut script = Vec::with_capacity(self.body_html.len() + 512);
         script.extend_from_slice(b"(()=>{window.__mdvuUpdateDocument(");
-        let generation = self.generation;
-        let callback = proxy.clone();
         if serde_json::to_writer(&mut script, self).is_ok() {
             script.extend_from_slice(b");return true})()");
-            if let Ok(js) = std::str::from_utf8(&script) {
-                if webview
-                    .evaluate_script_with_callback(js, move |result| {
-                        let _ =
-                            callback.send_event(UserEvent::Delivered(generation, result == "true"));
-                    })
-                    .is_ok()
-                {
-                    return;
-                }
+            if let Ok(js) = String::from_utf8(script) {
+                send_document_script(webview, proxy, self.generation, Arc::new(js), true);
+                return;
             }
         }
-        let _ = proxy.send_event(UserEvent::Delivered(generation, false));
+        let _ = proxy.send_event(UserEvent::Delivered(self.generation, false));
+    }
+}
+
+// Retry the exact payload once in the existing shell. Reloading the startup
+// HTML would erase reader controls and the scroll positions held by WebView2.
+fn delivery_result(generation: u64, success: bool, retry: Option<&Arc<String>>) -> UserEvent {
+    if !success {
+        if let Some(script) = retry {
+            return UserEvent::RetryDelivery(generation, Arc::clone(script));
+        }
+    }
+    UserEvent::Delivered(generation, success)
+}
+
+fn send_document_script(
+    webview: &wry::WebView,
+    proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    generation: u64,
+    script: Arc<String>,
+    can_retry: bool,
+) {
+    let callback = proxy.clone();
+    let retry = can_retry.then(|| Arc::clone(&script));
+    if webview
+        .evaluate_script_with_callback(&script, move |result| {
+            let _ = callback.send_event(delivery_result(
+                generation,
+                result == "true",
+                retry.as_ref(),
+            ));
+        })
+        .is_err()
+    {
+        let _ = proxy.send_event(delivery_result(
+            generation,
+            false,
+            can_retry.then_some(&script),
+        ));
     }
 }
 
@@ -1005,7 +1034,6 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let ui_script =
         std::env::var_os("MDVU_UI_SCRIPT").and_then(|path| fs::read_to_string(path).ok());
     let ui_result = std::env::var_os("MDVU_UI_RESULT_FILE").map(PathBuf::from);
-    let startup_folder = args.input.as_ref().filter(|path| path.is_dir()).cloned();
     let clean_dialect = args.dialect.trim().to_ascii_lowercase();
     let is_dialect_explicit = clean_dialect != "auto" && clean_dialect != "automatic";
     let dialect = MarkdownDialect::from_str_name(&args.dialect).unwrap_or(MarkdownDialect::Generic);
@@ -1045,7 +1073,6 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         history_truncate_from: None,
         vault_root: initial_vault_root,
         vault_dirty: false,
-        recovering: false,
         vault_items: initial_vault_items,
         navigator_loading: false,
         current_title: "mdvu".to_string(),
@@ -1335,8 +1362,12 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     st.katex_injected = false;
                     st.mermaid_injected = false;
                     st.plantuml_injected = false;
-                    if let Some(folder) = &startup_folder { if st.current_file.is_none() { let _ = proxy.send_event(UserEvent::OpenFolder(folder.clone())); } }
-                    if let Some(path) = st.current_file.clone() { update_webview_document(&mut st, &path, false); }
+                    st.vault_dirty = true;
+                    if let Some(path) = st.current_file.clone() {
+                        update_webview_document(&mut st, &path, false);
+                    } else if let Some(folder) = &st.vault_root {
+                        let _ = proxy.send_event(UserEvent::OpenFolder(folder.clone()));
+                    }
                 }
                 UserEvent::UiTestResult(json) => {
                     if let Some(path) = &ui_result {
@@ -1462,19 +1493,21 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     });
                 }
 
-                UserEvent::Delivered(generation,success)=>{
-                    let mut st=state.lock().unwrap();
-                    if generation!=st.generation{return}
-                    if !success { eprintln!("WebView update failed for generation {generation}"); }
+                UserEvent::RetryDelivery(generation, script) => {
+                    if state.lock().unwrap().accepts_generation(Some(generation)) {
+                        send_document_script(&webview, &proxy, generation, script, false);
+                    }
+                }
+                UserEvent::Delivered(generation, success) => {
+                    let mut st = state.lock().unwrap();
+                    if generation != st.generation { return; }
                     if success {
                         st.finish_history_update();
-                        st.recovering=false;
-                        st.vault_dirty=false;
-                    }else if !st.recovering && webview.reload().is_ok(){
-                        st.recovering=true;
-                        st.vault_dirty=true;
-                    }else{
-                        window.set_title("mdvu — Display update failed. Reload the document.");
+                        st.vault_dirty = false;
+                    } else {
+                        eprintln!("WebView update failed for generation {generation}");
+                        st.vault_dirty = true;
+                        window.set_title("mdvu — Display update failed. Reload to retry.");
                     }
                 }
                 UserEvent::WatchStatus(ok)=>{
@@ -1494,6 +1527,8 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                         update_webview_document(&mut st, &path, true);
                         #[cfg(windows)]
                         sync_win32_menu(hwnd, &st);
+                    } else if let Some(folder) = &st.vault_root {
+                        let _ = proxy.send_event(UserEvent::OpenFolder(folder.clone()));
                     }
                 }
                 UserEvent::OpenFile(new_path) => {
@@ -1925,7 +1960,6 @@ mod tests {
             history_truncate_from: None,
             vault_root: Some(PathBuf::from("vault")),
             vault_dirty: true,
-            recovering: false,
             vault_items: Vec::new(),
             navigator_loading: false,
             current_title: String::new(),
@@ -1944,6 +1978,29 @@ mod tests {
             mermaid_injected: false,
             plantuml_injected: false,
         }
+    }
+
+    #[test]
+    fn delivery_retries_the_same_payload_once_and_ignores_stale_work() {
+        let mut st = folder_state();
+        let script = Arc::new(String::from("display current folder"));
+        let UserEvent::RetryDelivery(generation, retry) =
+            delivery_result(st.generation, false, Some(&script))
+        else {
+            panic!("expected an in-place retry");
+        };
+        assert!(Arc::ptr_eq(&script, &retry));
+        assert!(st.accepts_generation(Some(generation)));
+        assert!(matches!(
+            delivery_result(generation, false, None),
+            UserEvent::Delivered(_, false)
+        ));
+        assert!(matches!(
+            delivery_result(generation, true, Some(&script)),
+            UserEvent::Delivered(_, true)
+        ));
+        st.generation += 1;
+        assert!(!st.accepts_generation(Some(generation)));
     }
 
     #[test]
@@ -2159,7 +2216,7 @@ mod tests {
             false,
         );
 
-        assert!(shell.contains("id=\"mdvu-toolbar\""));
+        assert!(shell.contains("<header id=\"mdvu-toolbar\">\n    <button"));
         assert!(shell.contains("id=\"mdvu-toc-sidebar\""));
         assert!(shell.contains("id=\"mdvu-navigator-sidebar\""));
         assert!(shell.contains("id=\"mdvu-about-backdrop\""));
