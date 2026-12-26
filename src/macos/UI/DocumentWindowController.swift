@@ -560,12 +560,21 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                 self.pendingScrollY = nil
                 self.tocRoots = []
                 self.tocOutline.reloadData()
-                self.window?.representedURL = directory
-                self.window?.title = directory.lastPathComponent
+                self.updateWindowTitle(for: directory)
                 self.onDocumentChange?(directory)
                 self.showMessage("No Markdown files found", detail: directory.path)
             }
         }
+    }
+
+    private func updateWindowTitle(for url: URL) {
+        guard let window else { return }
+        // AppKit synchronously requests the document proxy icon from IconServices.
+        // Report-only sessions have no interactive title bar and can lack that service.
+        if !UIAudit.reportOnly, window.representedURL != url {
+            window.representedURL = url
+        }
+        window.title = url.lastPathComponent
     }
 
     func openDocument(_ url: URL, preserveScroll: Bool = false, restoring entry: NavigationEntry? = nil) {
@@ -595,7 +604,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         pendingFragment = fragment
         pendingScrollRatio = nil
         pendingScrollY = restoredEntry?.scrollY
-        currentURL = documentURL; window?.representedURL = documentURL; window?.title = documentURL.lastPathComponent
+        currentURL = documentURL
+        updateWindowTitle(for: documentURL)
         if changedDocument {
             loadState.resetRecovery()
             tocRoots = []; tocOutline.reloadData()

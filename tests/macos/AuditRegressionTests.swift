@@ -301,6 +301,8 @@ extension AuditRegressionTests {
         try await wait(secondView, for: "beta", scroll: { $0 == 0 })
         #expect(first.window?.representedURL == b)
         #expect(second.window?.representedURL == b)
+        #expect(first.window?.title == b.lastPathComponent)
+        #expect(second.window?.title == b.lastPathComponent)
 
         let folder = directory.appendingPathComponent("folder", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -310,5 +312,6 @@ extension AuditRegressionTests {
         first.openDocument(b, preserveScroll: true)
         try await wait(firstView, for: "gamma")
         #expect(first.window?.representedURL == c)
+        #expect(first.window?.title == c.lastPathComponent)
     }
 }
