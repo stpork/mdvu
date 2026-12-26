@@ -78,11 +78,15 @@ case ${1:-} in
             (cd dist && shasum -a 256 -c "$zip.sha256")
             ditto -x -k "dist/$zip" "$stage/apps"
         done
-        for variant in mdvu-arm64 mdvu-x86_64 mdvu; do
-            test -f "$stage/apps/$variant.app/Contents/MacOS/mdvu"
-        done
-        for app in "$stage"/apps/*.app; do
-            sign --options runtime "$app/Contents/Frameworks/libmdvu_core.dylib"
+        for arch in arm64 x86_64 universal; do
+            app="$stage/apps/mdvu-$arch.app"
+            if [[ $arch == universal ]]; then app="$stage/apps/mdvu.app"; fi
+            test -f "$app/Contents/MacOS/mdvu"
+            # Each package needs distinct signed slices, even when the universal
+            # executable contains the exact same machine code as a thin build.
+            plutil -replace MDVuBuildArchitecture -string "$arch" "$app/Contents/Info.plist"
+            chmod -R a+rX "$app"
+            sign --options runtime --identifier "com.st.mdvu.core.$arch" "$app/Contents/Frameworks/libmdvu_core.dylib"
             sign --options runtime "$app"
             verify_app "$app"
         done
@@ -102,6 +106,7 @@ for app in "$stage"/apps/*.app; do
     verify_app "$app"
     staple "$app"
     spctl --assess --type execute --verbose=2 "$app"
+    syspolicy_check distribution "$app"
 done
 
 packages="$stage/packages"
