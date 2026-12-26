@@ -1,14 +1,13 @@
 {
   "compression": "Brotli / .br, quality 11, lgwin 24",
   "packages": {
-    "@mermaid-js/mermaid-zenuml": "1.0.1",
+    "@mermaid-js/layout-elk": "13.0.0",
     "@plantuml/core": "1.2026.10",
     "@viz-js/viz": "3.32.0",
-    "@zenuml/core": "4.17.1",
     "elkjs": "0.12.2",
     "esbuild": "0.28.2",
-    "katex": "0.19.1",
-    "mermaid": "12.4.1"
+    "katex": "0.19.2",
+    "mermaid": "13.0.0"
   },
   "stdlib": {
     "c4": {
@@ -26,19 +25,19 @@
   },
   "assets": {
     "mermaid": {
-      "sourceBytes": 7391528,
-      "compressedBytes": 1458252,
-      "sha256": "299fbd83d512b14077eecf1dc1bc8a9162737eb81bfe2b60355d1be3453ffb82"
+      "sourceBytes": 4172484,
+      "compressedBytes": 1094914,
+      "sha256": "ca1a2607cb4f3dc5290e829daa2707d50ab3da24d8e115b70256c95dbf05f12c"
     },
     "plantuml": {
-      "sourceBytes": 5164997,
-      "compressedBytes": 1240047,
-      "sha256": "e630ba3b958947c4a71020b7347e4d0991a7570fbac368b48bebeb06473458b1"
+      "sourceBytes": 5165769,
+      "compressedBytes": 1239942,
+      "sha256": "48916bc7ce78dfe4ebfe5a4f718c873a8d4adb45ebb39046102be3e457979183"
     },
     "katex": {
-      "sourceBytes": 273081,
-      "compressedBytes": 63034,
-      "sha256": "da6c36258b59c91855c2eb871ac5c61375d8473963e4de9cb46f4ed40f6ae38f"
+      "sourceBytes": 273210,
+      "compressedBytes": 63061,
+      "sha256": "93e0028631ad79eb1e6bf58885e18023f556c00e419ca3a74561b149407a1674"
     }
   }
 }

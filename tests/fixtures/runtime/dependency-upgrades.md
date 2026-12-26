@@ -1,7 +1,6 @@
 # Diagram engine upgrade regression checks
 
-Explicit ELK compound layout and nested ZenUML calls exercise the upgraded offline engines.
-
+Compound ELK layout, nested ZenUML calls and a JSON object exercise the offline engines.
 
 ## D092 — Mermaid / ELK compound graph
 
@@ -37,5 +36,16 @@ User -> Viewer.open() {
     }
   }
   return document
+}
+```
+
+## D116 — Mermaid / nested JSON
+
+```mermaid
+json
+{
+  "document": "README.md",
+  "engines": ["Mermaid", "PlantUML"],
+  "options": {"offline": true}
 }
 ```

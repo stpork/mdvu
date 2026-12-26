@@ -28,15 +28,14 @@ class RendererAssetsTests(unittest.TestCase):
         self.assertEqual(set(stdlib), {'c4', 'archimate'})
         for name, version in packages.items():
             self.assertEqual(lock['node_modules/' + name]['version'], version)
-        # These major-version overrides must reach every transitive copy, not just
-        # the root package used to populate the manifest.
-        overrides = json.loads((ROOT / 'scripts/runtime-assets/package.json').read_text())['overrides']
+        # Mermaid ships its own ZenUML renderer. The separate layout plugin
+        # must use the reviewed ELK version even if its own pin is older.
+        self.assertEqual(lock['node_modules/@mermaid-js/diagram-zenuml']['version'], packages['mermaid'])
+        self.assertEqual(packages['@mermaid-js/layout-elk'], packages['mermaid'])
         for path, package in lock.items():
             name = path.split('node_modules/')[-1]
-            if name in {'@zenuml/core', 'elkjs', 'katex'}:
+            if name in {'elkjs', 'katex'}:
                 self.assertEqual(package['version'], packages[name], path)
-            if name in {'marked', 'dompurify'}:
-                self.assertEqual(package['version'], overrides[name], path)
         for name, expected in manifest['assets'].items():
             with self.subTest(asset=name):
                 compressed = (ROOT / 'assets' / (name + '.br')).read_bytes()

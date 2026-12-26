@@ -2,7 +2,7 @@
 
 A catalogue of offline diagram types and layout variants. Stable case IDs keep earlier comparisons reproducible. The first 73 examples form the historical cross-app comparison.
 
-Mermaid 12.4.1 · ZenUML plugin 1.0.1 · PlantUML Core 1.2026.10 · C4-PlantUML 2.14.0 · ArchiMate 3.2.2.
+Mermaid 13.0.0 · built-in ZenUML · PlantUML Core 1.2026.10 · C4-PlantUML 2.14.0 · ArchiMate 3.2.2.
 
 ## D001 — Mermaid / flowchart
 
@@ -771,7 +771,7 @@ package "Viewer" {
   [Navigation Index] as Nav
   [Diagram Router] as Router
 }
-component "Mermaid 11.17.2" as Mermaid
+component "Mermaid 13.0.0" as Mermaid
 component "PlantUML 1.2026.7" as PUML
 Loader --> Parser
 Parser --> Nav

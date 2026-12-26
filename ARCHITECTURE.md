@@ -55,9 +55,9 @@ The core repository logic lives in `src/core` and is shared across all frontends
 
 ### C. Embedded Offline Diagram & Math Engines
 All engine assets use **Brotli** (quality 11, window 24). Windows and default Cargo builds embed them in the core. Packaged macOS release builds use `bundle-assets` and keep one copy in `Contents/Resources`, shared by the ARM and Intel code slices:
-* **Mermaid 12.4.1 + ZenUML Core 4.17.1 + ELK 0.12.2** (`mermaid.br`, ~1.39 MiB): Sequence, flowchart, class, state, ER, Gantt, mindmap, C4, architecture, and ZenUML sequence diagrams.
+* **Mermaid 13.0.0 with ZenUML, layout-elk 13.0.0 and elkjs 0.12.2** (`mermaid.br`, ~1.04 MiB): Sequence, flowchart, class, state, ER, Gantt, mindmap, C4, architecture, JSON and ZenUML sequence diagrams.
 * **PlantUML Core 1.2026.10 + Viz.js 3.32.0** (`plantuml.br`, ~1.18 MiB): Offline TeaVM/Viz.js execution with Graphviz 16.1.3, bundled PlantUML themes, C4-PlantUML 2.14.0 and ArchiMate 3.2.2. PlantUML and direct DOT share the same Viz.js instance.
-* **KaTeX 0.19.1 MathML Engine** (`katex.br`, ~62 KiB): Converts LaTeX input to MathML that the reader's browser engine lays out.
+* **KaTeX 0.19.2 MathML Engine** (`katex.br`, ~62 KiB): Converts LaTeX input to MathML that the reader's browser engine lays out.
 * **Deterministic Diagram Caching**: Four domain-separated 64-bit hashes (`compute_diagram_cache_key`) distinguish source, theme, application version and the locked runtime manifest, including asset hashes. Updating an engine invalidates old SVG cache entries.
 * **Runtime startup**: decode concurrently with native worker creation, then inject the direct runtime source and first job in one call. macOS uses the system libcompression Brotli decoder. Windows and Linux builds of the core use `brotli-decompressor` 6.4.2. Both decoders bound output to the expected length plus one byte and require the decoded length recorded in the manifest. Repository checks validate the compressed file hashes. Standalone HTML embeds only the needed engines through an escaped loader.
 * **Native diagram isolation**: macOS shares one lazy, nonpersistent renderer WebView between document windows. Windows uses an isolated renderer origin within the same WebView2 environment, sharing its browser and GPU. Jobs run serially, obsolete work is cancelled, each job has a 30-second deadline, and the renderer is released after five idle seconds. Diagram engines never enter the reading document. Standalone HTML retains its browser fallback.
@@ -192,7 +192,13 @@ The helper then updates Homebrew from the published cask, refreshes the website 
 
 ### Updating embedded renderers
 
-Run `python3 scripts/update-renderer-assets.py` with Node 22+ and Python 3.11+. Exact dependencies and npm integrity hashes are locked in `scripts/runtime-assets/package-lock.json`. The script bundles browser-only IIFEs, preserves upstream license comments, and writes Brotli archives with the Node.js encoder (quality 11, lgwin 24). `manifest.json` records versions, sizes and SHA-256 hashes. Ordinary builds consume the committed bundles and need no npm install. `package.json` overrides the shared ZenUML, ELK and KaTeX versions and pins Marked 18.4.0 and DOMPurify 3.5.1. The ANTLR runtime must match ZenUML's generated parser. After changes, run the renderer-integrity checks and native fixtures for ZenUML, compound ELK layout, Markdown labels and math.
+Ordinary builds consume the committed bundles and need no npm install. To rebuild them, use Python 3.11+, Node.js 22.22.2+ on the 22.x line, 24.15+ on the 24.x line or 26+, and the npm version in `scripts/runtime-assets/package.json`. Run `python3 scripts/update-renderer-assets.py` with that npm on your PATH. The script runs `npm ci` in `target/runtime-assets` using the committed lockfile. It bundles browser-only IIFEs with upstream license comments and writes Brotli archives with the Node.js encoder (quality 11, lgwin 24). The manifest records versions, sizes and SHA-256 hashes.
+
+Mermaid 13 includes ZenUML. The bundle registers the separate ELK layout loaders before it exposes Mermaid to the native worker or HTML export. The npm override selects the same elkjs version throughout the bundle. After changes, run the renderer-integrity checks and native fixtures for ZenUML, compound ELK layout, JSON, Markdown labels and math.
+
+To run the pinned npm without changing a system installation, use `npx --yes --package=npm@12.2.3 -c 'python3 scripts/update-renderer-assets.py'` from the repository root.
+
+The shared PlantUML adapter expands the SVG viewport for regex, packet, Salt and Gantt output before caching. It accounts for negative caption coordinates and reserves a small edge for strokes and font descenders. In dark mode it also adjusts the default light group boxes in regex diagrams. Test this path with D051, D053, D057 and D091 in both themes.
 
 Native acceleration uses `pulldown-cmark/simd` (runtime-detected SSSE3 on x86-64, with scalar fallback) and `memchr/std` (NEON on ARM64, runtime-detected AVX2/SSE2 on x86-64). Release binaries keep portable CPU baselines; they never require `target-cpu=native` or AVX2 globally. The upstream Viz.js WASM is scalar and has no opt-in SIMD feature.
 

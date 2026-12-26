@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild the shared offline engines from locked npm packages (Node 22+, Python 3)."""
+"""Rebuild the shared offline engines from locked npm packages (see ARCHITECTURE.md)."""
 import hashlib
 import json
 from pathlib import Path
@@ -29,8 +29,8 @@ def bundle(entry, output, *options):
     return output.read_bytes()
 
 entry = BUILD / 'mermaid-entry.mjs'
-entry.write_text("import mermaid from 'mermaid';\nimport zenuml from '@mermaid-js/mermaid-zenuml';\n"
-                 "globalThis.mermaid=mermaid;globalThis['mermaid-zenuml']=zenuml;\n")
+entry.write_text("import mermaid from 'mermaid';\nimport elkLayouts from '@mermaid-js/layout-elk';\n"
+                 "mermaid.registerLayoutLoaders(elkLayouts);\nglobalThis.mermaid=mermaid;\n")
 mermaid = bundle(entry, BUILD / 'mermaid.js')
 entry = BUILD / 'plantuml-entry.mjs'
 entry.write_text("import * as Viz from '@viz-js/viz';\nimport * as PlantUML from '@plantuml/core';\nimport './node_modules/@plantuml/core/themes.js';\n"

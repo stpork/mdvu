@@ -339,10 +339,12 @@ Open these files from Finder or Explorer, the app's Open dialog, the file naviga
 
 Browse the [verified diagram gallery](https://stpork.github.io/mdvu/diagrams/) for the source and rendered SVG of each example. PlantUML include fragments need a complete diagram to render.
 
-* **Mermaid 12.4.1**:
+* **Mermaid 13.0.0**:
   * **Core Grammars**: `flowchart`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gitGraph`, `gantt`, `pie`, `mindmap`, `quadrantChart`, `requirementDiagram`, `C4Context`, `C4Container`, `C4Component`, `C4Dynamic`, `C4Deployment`.
   * **Extended grammars**: Architecture, block, Cynefin, event modeling, fishbone, journey, kanban, packet, radar, Sankey, swimlane, timeline, tree view, treemap, Venn, Wardley, XY charts, use case, agent flow, and railroad diagrams, including EBNF, ABNF and PEG.
-  * **ZenUML Core 4.17.1 / Mermaid Plugin 1.0.1**: Support for concise ZenUML sequence diagrams within ````mermaid`` and standalone ````zenuml`` code blocks, sharing the same renderer and SVG cache.
+  * **ZenUML** is built in. Use a `zenuml` fence or start a `mermaid` fence with the `zenuml` directive.
+  * **JSON diagrams** draw nested objects and arrays. Start a `mermaid` fence with `json` on its own line, then provide a valid JSON document. Ordinary `json` fences remain code.
+  * **ELK layouts** are available offline. Set `config.layout` to `elk` in the diagram front matter.
   * **Requirement diagrams**: MDVu quotes unquoted `id`, `text` and `docref` field values before rendering.
 * **PlantUML 1.2026.10 (`@plantuml/core`) + Graphviz (`Viz.js 3.32.0` / Graphviz 16.1.3)**:
   * **Offline JavaScript/WebAssembly**: Executes locally through TeaVM and Viz.js in WebKit on macOS or WebView2 on Windows. **No Java runtime (JRE/JVM) or external binaries required.**
@@ -438,8 +440,9 @@ Browse the [verified diagram gallery](https://stpork.github.io/mdvu/diagrams/) f
 * [pulldown-cmark](https://github.com/raphlinus/pulldown-cmark) — MIT / Apache-2.0 (c) Raph Levien and pulldown-cmark contributors.
 * [wry](https://github.com/tauri-apps/wry) & [tao](https://github.com/tauri-apps/tao) — MIT / Apache-2.0 (c) The Tauri Programme within The Commons Conservancy.
 * [brotli-decompressor](https://github.com/dropbox/rust-brotli-decompressor) and its allocators — BSD-3-Clause, © Dropbox, Inc.
-* [Mermaid.js 12.4.1](https://github.com/mermaid-js/mermaid) — MIT (c) Knut Sveidqvist and Mermaid Contributors.
-* [ZenUML Plugin 1.0.1](https://github.com/mermaid-js/mermaid-zenuml) — MIT (c) Mermaid Contributors.
+* [Mermaid.js 13.0.0](https://github.com/mermaid-js/mermaid) — MIT (c) Knut Sveidqvist and Mermaid Contributors.
+* [Mermaid ZenUML and ELK layout modules 13.0.0](https://github.com/mermaid-js/mermaid/tree/develop/packages) — MIT (c) Mermaid Contributors.
+* [elkjs 0.12.2](https://github.com/kieler/elkjs) — EPL-2.0 or GPL-3.0-or-later.
 * [PlantUML Core 1.2026.10](https://github.com/plantuml/plantuml) — MIT (c) PlantUML Team.
 * [Viz.js 3.32.0 (Graphviz 16.1.3)](https://github.com/mdaines/viz.js) — MIT (c) Michael Daines, Graphviz Contributors.
-* [KaTeX 0.19.1](https://github.com/KaTeX/KaTeX) — MIT (c) Emily Eisenberg, Sophie Alpert, and KaTeX Contributors.
+* [KaTeX 0.19.2](https://github.com/KaTeX/KaTeX) — MIT (c) Emily Eisenberg, Sophie Alpert, and KaTeX Contributors.

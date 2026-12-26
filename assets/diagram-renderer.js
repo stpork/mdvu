@@ -2,13 +2,12 @@
 (()=>{'use strict';
 window.requestAnimationFrame=callback=>setTimeout(()=>callback(performance.now()),0);
 const send=value=>{value.session=window.__mdvuRendererSession||'';if(window.webkit?.messageHandlers?.diagramResult)window.webkit.messageHandlers.diagramResult.postMessage(value);else window.chrome.webview.postMessage(JSON.stringify(value))};
-let theme=null,registered=false;
+let theme=null;
 window.__mdvuRunDiagramJob=async job=>{
 const start=performance.now();let result;
 try{
 let svg;
 if(job.renderer==='mermaid'){
-if(!registered&&window['mermaid-zenuml']){await mermaid.registerExternalDiagrams([window['mermaid-zenuml']]);registered=true}
 const next=job.dark?'dark':'default';
 if(theme!==next){mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:1000000,maxEdges:10000,theme:next,themeVariables:{background:'transparent'},suppressErrorRendering:true});theme=next}
 svg=(await mermaid.render('mdvu-worker-diagram',job.source)).svg;

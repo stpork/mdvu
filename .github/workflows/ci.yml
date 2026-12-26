@@ -21,20 +21,16 @@ jobs:
   # =========================================================================
   macos:
     name: macOS (Tests & Release Build)
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
 
-      - name: Select Xcode
+      - name: Select Xcode 27.2
         run: |
-          XCODE_PATH=$(find /Applications -maxdepth 1 -name 'Xcode_16*.app' | sort -V | tail -n 1)
-          if [ -n "$XCODE_PATH" ]; then
-            echo "Selecting $XCODE_PATH"
-            sudo xcode-select -s "$XCODE_PATH"
-          fi
-          echo "Active Developer Directory: $(xcode-select -p)"
+          sudo xcode-select --switch /Applications/Xcode_27.2.app/Contents/Developer
+          xcodebuild -version
           swift --version
 
       - name: Set up Rust
@@ -88,7 +84,7 @@ jobs:
         run: |
           python3 scripts/test-macos-system.py --timer-only --fail-fast --output test-results/native-fixtures-macos
           python3 scripts/test-macos-system.py --timer-only --fixture test-heavy.md --fixture test-diagrams.md --audit-script tests/ui/check-visible-diagrams.js --output test-results/native-fixtures-macos/visible-before-zoom
-          python3 scripts/test-macos-system.py --timer-only --fixture test-diagrams.md --fixture runtime/plantuml-stdlib.md --audit-script tests/ui/check-content.js --output test-results/native-fixtures-macos/catalogue
+          python3 scripts/test-macos-system.py --timer-only --fixture test-diagrams.md --fixture runtime/plantuml-stdlib.md --fixture runtime/dependency-upgrades.md --audit-script tests/ui/check-content.js --output test-results/native-fixtures-macos/catalogue
 
       - name: Upload native fixture diagnostics
         if: always() && steps.native-fixtures.outcome != 'skipped'
@@ -273,7 +269,7 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/test-windows-system.ps1 -Exe dist/windows/mdvu.exe -TimerOnly -SampleSeconds 1 -BenchmarkRuns 3 -Output test-results/native-fixtures-windows
-          foreach ($fixture in @('test-diagrams.md','plantuml-stdlib.md')) {
+          foreach ($fixture in @('test-diagrams.md','plantuml-stdlib.md','dependency-upgrades.md')) {
             ./scripts/test-windows-system.ps1 -Exe dist/windows/mdvu.exe -FixtureFilter $fixture -AuditScript tests/ui/check-content.js -TimerOnly -SampleSeconds 1 -BenchmarkRuns 1 -Output "test-results/native-fixtures-windows/catalogue/$fixture"
           }
           foreach ($fixture in @('test-heavy.md','test-diagrams.md')) {

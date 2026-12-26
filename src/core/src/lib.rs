@@ -240,7 +240,8 @@ mod tests {
     fn test_compressed_brotli_assets_decompress_cleanly() {
         let mermaid = get_mermaid_js().expect("Mermaid Brotli should decompress");
         assert!(mermaid.contains("mermaid"));
-        assert!(mermaid.len() > 5_000_000);
+        assert!(mermaid.contains("zenuml"));
+        assert!(mermaid.contains("registerLayoutLoaders"));
 
         let plantuml = get_plantuml_js().expect("PlantUML Brotli should decompress");
         assert!(plantuml.contains("PlantUML"));

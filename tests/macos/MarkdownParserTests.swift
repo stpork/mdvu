@@ -139,10 +139,10 @@ struct MarkdownParserTests {
 
     @Test func compressedMermaidResourceLoads() {
         #expect(ResourceLoader.mermaidJavaScript.contains("mermaid"))
-        #expect(ResourceLoader.mermaidJavaScript.contains("mermaid-zenuml"))
+        #expect(ResourceLoader.mermaidJavaScript.contains("zenuml"))
+        #expect(ResourceLoader.mermaidJavaScript.contains("registerLayoutLoaders"))
         #expect(ResourceLoader.mermaidJavaScript.contains("swimlane"))
         #expect(ResourceLoader.mermaidJavaScript.contains("ishikawa"))
-        #expect(ResourceLoader.mermaidJavaScript.utf8.count > 5_000_000)
     }
 
     @Test func plantumlUsesPlaceholder() {

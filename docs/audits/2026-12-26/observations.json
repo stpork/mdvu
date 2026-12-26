@@ -1,0 +1,133 @@
+{
+  "B01": {
+    "source": "> first paragraph\n>\n> [!NOTE] header\n> second",
+    "article": "<aside class=\"callout callout-note\"><div class=\"callout-title\">header</div><div><p>second</p>\n</div></aside>"
+  },
+  "B01-marker": {
+    "source": "> first paragraph\n>\n> **MDVU-CALLOUT-TIP** hand-written\n>\n> end",
+    "article": "<aside class=\"callout callout-tip\"><div class=\"callout-title\">hand-written</div><div><p>end</p>\n</div></aside>"
+  },
+  "B02": {
+    "source": "[TOC]\n# Next\n**bold**",
+    "article": "<p class=\"toc-placeholder\"><a href=\"#mdvu-toc-panel\">Table of Contents</a></p>\n# Next\n**bold**",
+    "toc": []
+  },
+  "B02-math": {
+    "source": "$$x^2$$\n# Next\n**bold**",
+    "article": "<div class=\"math-display\">x^2</div>\n# Next\n**bold**",
+    "toc": []
+  },
+  "B03": {
+    "source": "[text][ref]\n\n[ref]: https://example.org/~me~/index",
+    "article": "<p><a href=\"https://example.org/%3Csub%3Eme%3C/sub%3E/index\">text</a></p>"
+  },
+  "B03-auto": {
+    "source": "https://example.com/~alice~/index.html",
+    "article": "<p><a href=\"https://example.com/\">https://example.com/</a><sub>alice</sub>/index.html</p>"
+  },
+  "B04": {
+    "source": "<pre>\n!!! note\n    keep\n</pre>\n",
+    "article": "<pre>\n> [!NOTE]\n> keep\n\n<!-- -->\n\n</pre>"
+  },
+  "B05": {
+    "source": "[[Other#My Header]] and [[#My Header]]\n\n# My Header",
+    "article": "<p><a href=\"Other.md#My%20Header\">Other</a> and <a href=\"#my-header\">My Header</a></p>\n<h1>My Header</h1>"
+  },
+  "B06": {
+    "source": "> [!NOTE] Use `abc` here\n> body",
+    "article": "<aside class=\"callout callout-note\"><div class=\"callout-title\">Use\n<code>abc</code> here\nbody</div><div></div></aside>"
+  },
+  "B07": {
+    "source": "> [!NOTE] First\n> one\n>\n> [!TIP] Second\n> two",
+    "article": "<aside class=\"callout callout-note\"><div class=\"callout-title\">First</div><div><p>one</p>\n<p><strong>MDVU-CALLOUT-TIP</strong> Second</p>\n<p>two</p>\n</div></aside>"
+  },
+  "B08": {
+    "source": "Inline $a<b>c$ text and $x^{2}$",
+    "article": "<p>Inline $a<b>c$ text and <span class=\"math-inline\">x^{2}</span></p>"
+  },
+  "B09": {
+    "source": "[[Other.markdown]] and [[Other.mdown]]",
+    "article": "<p><a href=\"Other.markdown.md\">Other.markdown</a> and <a href=\"Other.mdown.md\">Other.mdown</a></p>"
+  },
+  "B10": {
+    "source": "![[image.png|200]] ![[file.pdf#page=2]] ![[audio.mp3|audio]]",
+    "article": "<p><img src=\"image.png%7C200\" alt=\"image.png|200\" /> <img src=\"file.pdf#page=2\" alt=\"file.pdf#page=2\" /> <img src=\"audio.mp3%7Caudio\" alt=\"audio.mp3|audio\" /></p>"
+  },
+  "B11": {
+    "source": "\\[[Page]] \\{++literal++} \\^keep^ \\~keep~",
+    "article": "<p>[Page](&lt;Page.md&gt;) &lt;ins class=\"critic-add\"&gt;literal</ins> ^keep^ ~keep~</p>"
+  },
+  "B12": {
+    "source": "---\n# help\ndialect: obsidian\n---\n\n[[Page]]",
+    "article": "<hr />\n<h1>help</h1>\n<h2>dialect: obsidian</h2>\n<p><a href=\"Page.md\">Page</a></p>"
+  },
+  "B13": {
+    "source": "# İSTANBUL\n\n# ΟΣ\n\n# A[^n]\n\n[^n]: hello",
+    "article": "<h1>İSTANBUL</h1>\n<h1>ΟΣ</h1>\n<h1>A<sup class=\"footnote-reference\"><a href=\"#n\">1</a></sup></h1>\n<div class=\"footnote-definition\" id=\"n\"><sup class=\"footnote-definition-label\">1</sup>\n<p>hello</p>\n</div>",
+    "toc": [
+      {
+        "level": 1,
+        "title": "İSTANBUL",
+        "id": "i̇stanbul"
+      },
+      {
+        "level": 1,
+        "title": "ΟΣ",
+        "id": "οσ"
+      },
+      {
+        "level": 1,
+        "title": "A",
+        "id": "a"
+      }
+    ]
+  },
+  "B14": {
+    "source": "<h1>HTML &amp; text</h1>\n\n# HTML & text",
+    "article": "<h1>HTML &amp; text</h1>\n<h1>HTML &amp; text</h1>",
+    "toc": [
+      {
+        "level": 1,
+        "title": "HTML & text",
+        "id": "html-text"
+      }
+    ]
+  },
+  "B15": {
+    "source": "# Literal {#percent%20id}\n\n[go](#percent%2520id)",
+    "article": "<h1 id=\"percent%20id\">Literal</h1>\n<p><a href=\"#percent%2520id\">go</a></p>"
+  },
+  "B16": {
+    "source": "[[100%20Done]] and [[Why?]]",
+    "article": "<p><a href=\"100%20Done.md\">100%20Done</a> and <a href=\"Why?.md\">Why?</a></p>"
+  },
+  "B17": {
+    "source": "<span>before</span>[TOC]<span>after</span>",
+    "article": "<p><span>before</span><p class=\"toc-placeholder\"><a href=\"#mdvu-toc-panel\">Table of Contents</a></p><span>after</span></p>"
+  },
+  "B18": {
+    "source": "<a href=\"link\">example@example.com</a > email@example.com",
+    "article": "<p><a href=\"link\">example@example.com</a > email@example.com</p>"
+  },
+  "B28": {
+    "source": "The price rose from $5 to $10. The separate value is $x=2$.",
+    "article": "<p>The price rose from <span class=\"math-inline\">5 to $10. The separate value is $x=2</span>.</p>"
+  },
+  "U01": {
+    "source": "---\ndialect: obsidian\ntags:\n  - dev\n---\n[[Page]]",
+    "article": "<hr />\n<p>dialect: obsidian\ntags:</p>\n<ul>\n<li>dev</li>\n</ul>\n<hr />\n<p>[[Page]]</p>"
+  },
+  "U02": {
+    "source": "{++see [link](https://example.com)++}",
+    "article": "<p>{++see <a href=\"https://example.com\">link</a>++}</p>"
+  },
+  "B19": [
+    {
+      "level": 1,
+      "title": "first",
+      "id": "first"
+    }
+  ],
+  "B19-modes": "benchmark instead of JSON (time omitted)",
+  "B20": "<p>Bad�UTF</p>"
+}

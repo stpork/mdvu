@@ -117,7 +117,7 @@ if(window.__mdvuMermaidReady)return window.__mdvuMermaidReady;
 window.__mdvuMermaidReady=new Promise((resolve,reject)=>{
 const frame=document.createElement('iframe');frame.title='Diagram renderer';frame.setAttribute('aria-hidden','true');frame.tabIndex=-1;
 frame.style.cssText='position:fixed;left:-10000px;top:0;width:920px;height:800px;visibility:hidden;pointer-events:none;border:0';
-frame.onload=()=>{try{const context=frame.contentWindow,script=context.document.createElement('script');script.nonce=document.querySelector('meta[name=mdvu-script-nonce]').content;script.textContent=source;context.document.head.append(script);script.remove();source='';if(!context.mermaid)throw new Error('Mermaid runtime failed to initialize');window.mermaid=context.mermaid;window['mermaid-zenuml']=context['mermaid-zenuml'];resolve();window.__mdvuRenderDiagrams?.()}catch(error){window.__mdvuMermaidError=String(error);reject(error)}};
+frame.onload=()=>{try{const context=frame.contentWindow,script=context.document.createElement('script');script.nonce=document.querySelector('meta[name=mdvu-script-nonce]').content;script.textContent=source;context.document.head.append(script);script.remove();source='';if(!context.mermaid)throw new Error('Mermaid runtime failed to initialize');window.mermaid=context.mermaid;resolve();window.__mdvuRenderDiagrams?.()}catch(error){window.__mdvuMermaidError=String(error);reject(error)}};
 frame.srcdoc='<!doctype html><html><head><style>body{margin:0;font:16px Arial,sans-serif}</style></head><body></body></html>';document.body.append(frame);
 });
 return window.__mdvuMermaidReady;
@@ -193,16 +193,12 @@ res=res
 }
 return res;
 };
-const ensureMermaidInit=async()=>{
+const ensureMermaidInit=()=>{
 if(typeof mermaid==='undefined')return;
 const selected=document.documentElement.dataset.theme;
 const isDark=selected==='dark'||(selected==='system'&&matchMedia('(prefers-color-scheme:dark)').matches);
 const targetTheme=isDark?'dark':'default';
 if(mermaidInitialized&&currentMermaidTheme===targetTheme)return;
-if(window['mermaid-zenuml']&&!window.__zenumlRegistered){
-try{await mermaid.registerExternalDiagrams([window['mermaid-zenuml']]);window.__zenumlRegistered=true}
-catch(err){console.error('ZenUML registration error:',err)}
-}
 mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:1000000,maxEdges:10000,theme:targetTheme,themeVariables:{background:'transparent'},suppressErrorRendering:true});
 mermaidInitialized=true;
 currentMermaidTheme=targetTheme;
@@ -221,7 +217,7 @@ let svg;
 if(nativeDiagrams()){svg=await renderNativeDiagram(renderer,source,isDark)}
 else if(renderer==='mermaid'){
 if(typeof mermaid==='undefined'){delete node.__mdvuRendering;node.__mdvuQueued=false;return}
-await ensureMermaidInit();
+ensureMermaidInit();
 svg=(await mermaid.render(`mdvu-diagram-${++renderSeq}`,source)).svg;
 }else if(renderer==='plantuml'){
 if(typeof PlantUML==='undefined'||!PlantUML.renderToString){delete node.__mdvuRendering;node.__mdvuQueued=false;return}
