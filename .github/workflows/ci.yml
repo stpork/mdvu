@@ -11,8 +11,9 @@ on:
       macos_runner:
         description: macOS image for build and native tests
         type: choice
-        default: macos-26
+        default: macos-26-intel
         options:
+          - macos-26-intel
           - macos-26
           - xcode-27
 
@@ -29,8 +30,8 @@ jobs:
   # =========================================================================
   macos:
     name: macOS (Tests & Release Build)
-    runs-on: ${{ inputs.macos_runner || 'macos-26' }}
-    timeout-minutes: 25
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
@@ -215,6 +216,13 @@ jobs:
           $msi = Get-ChildItem "dist" -Filter "mdvu-*-windows-x86_64.msi" | Select-Object -First 1
           if (-not $msi) {
             throw "Release MSI installer not found in dist/"
+          }
+          foreach ($package in @($zip, $msi)) {
+            $digest = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $bytes = [IO.File]::ReadAllBytes("$($package.FullName).sha256")
+            if ([Text.Encoding]::ASCII.GetString($bytes) -cne "$digest  $($package.Name)`n") {
+              throw "Invalid digest, filename or line ending in $($package.Name).sha256"
+            }
           }
           foreach ($manifest in @("dist/mdvu.json", "dist/stpork.mdvu.yaml", "dist/chocolatey/mdvu.nuspec")) {
             if (-not (Test-Path $manifest)) {

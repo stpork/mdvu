@@ -50,7 +50,7 @@ def prepare_latest_aliases(directory, version):
         path = directory / name
         shutil.copyfile(directory / asset["name"], path)
         checksum = directory / (name + ".sha256")
-        checksum.write_text(asset["sha256"] + "  " + name + "\n")
+        checksum.write_bytes(f"{asset['sha256']}  {name}\n".encode("ascii"))
         files.extend((path, checksum))
     return files
 

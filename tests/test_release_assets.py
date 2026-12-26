@@ -116,8 +116,8 @@ class ReleaseAssetsTests(unittest.TestCase):
             name = "mdvu-" + suffix
             data = (self.root / name).read_bytes()
             self.assertEqual(data, original["mdvu-0.5.0-" + suffix])
-            self.assertEqual((self.root / (name + ".sha256")).read_text(),
-                             hashlib.sha256(data).hexdigest() + "  " + name + "\n")
+            self.assertEqual((self.root / (name + ".sha256")).read_bytes(),
+                             (hashlib.sha256(data).hexdigest() + "  " + name + "\n").encode("ascii"))
         self.assertEqual(original, {name: (self.root / name).read_bytes() for name in original})
 
     def test_corrupt_source_never_creates_latest_aliases(self):

@@ -85,7 +85,8 @@ $ArchiveItems = $ArchiveFiles | Select-Object -ExpandProperty FullName
 Compress-Archive -Path $ArchiveItems -DestinationPath $ZipPath -Force
 
 $ZipHash = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLower()
-Set-Content -Path "$ZipPath.sha256" -Value "$ZipHash  $(Split-Path $ZipPath -Leaf)"
+# shasum on macOS treats the CR in CRLF as part of the filename.
+Set-Content -LiteralPath "$ZipPath.sha256" -Encoding ascii -NoNewline -Value "$ZipHash  $(Split-Path $ZipPath -Leaf)`n"
 
 # ---------------------------------------------------------------------------
 # 2. Build Windows MSI Installer (WiX Toolset v7)
@@ -125,7 +126,7 @@ try {
 }
 
 $MsiHash = (Get-FileHash -Path $MsiPath -Algorithm SHA256).Hash.ToLower()
-Set-Content -Path "$MsiPath.sha256" -Value "$MsiHash  $(Split-Path $MsiPath -Leaf)"
+Set-Content -LiteralPath "$MsiPath.sha256" -Encoding ascii -NoNewline -Value "$MsiHash  $(Split-Path $MsiPath -Leaf)`n"
 
 # ---------------------------------------------------------------------------
 # 3. Generate Windows Package Manager Manifests (Scoop, WinGet, Chocolatey)
