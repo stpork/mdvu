@@ -451,33 +451,56 @@ extension SharedRegressionTests {
             if !web.isLoading, let ready = try? await web.evaluateJavaScriptValue("!!window.__mdvuCaptureReadingAnchor"), ready as? Bool == true { break }
             try await Task.sleep(for: .milliseconds(30))
         }
-        _ = try await web.evaluateJavaScriptValue("window.requestAnimationFrame=cb=>setTimeout(()=>cb(performance.now()),16);document.documentElement.style.scrollBehavior='auto';const target=document.querySelectorAll('h2')[20];target.id='reading-target';target.scrollIntoView({block:'center',behavior:'instant'});window.auditRuntime=42;true")
-        // content-visibility refines offscreen heights after the first jump.
-        // Wait for a text block at the centre instead of sampling a margin.
-        var anchorReady = false
+        _ = try await web.evaluateJavaScriptValue("""
+            window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
+            document.documentElement.style.scrollBehavior = 'auto';
+            window.auditRuntime = 42;
+            window.auditTarget = document.querySelectorAll('h2')[20];
+            window.auditTarget.scrollIntoView({block: 'center', behavior: 'instant'});
+            true
+            """)
+        // A hit test may still see the pre-layout position of a lazy block.
+        // Require two centred samples of this heading, without changing its ID
+        // or running a second hit test inside the native capture operation.
+        var centeredSamples = 0
         for _ in 0..<100 {
-            if try await web.evaluateJavaScriptValue("!!document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('p,h2')") as? Bool == true { anchorReady = true; break }
-            _ = try await web.evaluateJavaScriptValue("document.getElementById('reading-target').scrollIntoView({block:'center',behavior:'instant'});true")
             try await Task.sleep(for: .milliseconds(20))
+            let centered = try await web.evaluateJavaScriptValue("""
+                (() => {
+                    const el = window.auditTarget;
+                    const rect = el.getBoundingClientRect();
+                    if (Math.abs(rect.top + rect.height / 2 - innerHeight / 2) <= 2 &&
+                        document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('h2') === el) {
+                        return true;
+                    }
+                    el.scrollIntoView({block: 'center', behavior: 'instant'});
+                    return false;
+                })()
+                """)
+            centeredSamples = centered as? Bool == true ? centeredSamples + 1 : 0
+            if centeredSamples == 2 { break }
         }
-        try #require(anchorReady)
-        // Observe the element actually captured by the zoom operation. Lazy
-        // layout can move another paragraph into the centre between IPC calls.
-        _ = try await web.evaluateJavaScriptValue("window.auditCaptureNative=window.__mdvuCaptureReadingAnchor;window.__mdvuCaptureReadingAnchor=()=>{const anchor=document.elementFromPoint(innerWidth/2,innerHeight/2)?.closest('p,h2');if(anchor){document.getElementById('reading-target')?.removeAttribute('id');anchor.id='reading-target'}window.auditCapture={picked:anchor?.outerHTML.slice(0,180),width:innerWidth,height:innerHeight,y:scrollY,ratio:!anchor,target:anchor?anchor.getBoundingClientRect().top/innerHeight:scrollY/Math.max(1,document.scrollingElement.scrollHeight-innerHeight)};return window.auditCaptureNative()};true")
+        try #require(centeredSamples == 2)
+        let position = "window.auditTarget.getBoundingClientRect().top / innerHeight"
+        let before = try #require(try await web.evaluateJavaScriptValue(position) as? Double)
+        let previousToken = try #require(try await web.evaluateJavaScriptValue("window.__mdvuReadingAnchorSettled || 0") as? Int)
         controller.applyPageZoom(1.1)
         controller.applyPageZoom(1.2)
         controller.applyPageZoom(1.5)
         for _ in 0..<100 where abs(web.pageZoom - 1.5) > 0.001 { try await Task.sleep(for: .milliseconds(20)) }
+        var restored = false
         for _ in 0..<100 {
-            if let settled = try? await web.evaluateJavaScriptValue("window.__mdvuReadingAnchorSettled > 0"), settled as? Bool == true { break }
+            if try await web.evaluateJavaScriptValue("window.__mdvuReadingAnchorSettled > \(previousToken)") as? Bool == true {
+                restored = true
+                break
+            }
             try await Task.sleep(for: .milliseconds(20))
         }
+        #expect(restored)
         #expect(abs(web.pageZoom - 1.5) < 0.001)
         #expect(abs(controller.effectiveZoom - 1.5) < 0.001)
-        let before = try await web.evaluateJavaScriptValue("window.auditCapture.target")
-        let after = try await web.evaluateJavaScriptValue("window.auditCapture.ratio?scrollY/Math.max(1,document.scrollingElement.scrollHeight-innerHeight):document.getElementById('reading-target').getBoundingClientRect().top/innerHeight")
-        let diagnostic = try? await web.evaluateJavaScriptValue("JSON.stringify({capture:window.auditCapture,width:innerWidth,height:innerHeight,y:scrollY,settled:window.__mdvuReadingAnchorSettled,target:document.getElementById('reading-target').getBoundingClientRect().top/innerHeight})")
-        #expect(abs((after as? Double ?? -10) - (before as? Double ?? 10)) < 0.02, "\(String(describing: diagnostic))")
+        let after = try #require(try await web.evaluateJavaScriptValue(position) as? Double)
+        #expect(abs(after - before) < 0.02, "Heading moved from \(before) to \(after)")
         #expect(try await web.evaluateJavaScriptValue("window.auditRuntime") as? Int == 42)
     }
 }

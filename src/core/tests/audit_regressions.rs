@@ -51,6 +51,26 @@ fn combined_inline_pass_preserves_math_code_links_and_attributes() {
 }
 
 #[test]
+fn display_math_does_not_consume_following_markdown_extensions() {
+    for math in [
+        "$$x^{++y++}$$",
+        "$$\nx^{++y++}\n+y\n$$",
+        "inline $x^{++y++}$",
+    ] {
+        let doc = body(&format!(
+            "{math}\n\n<div class=\"editorial\">\n\n{{++Added++}} H~2~O x^2^\n\n</div>"
+        ));
+        assert!(doc.body.contains("x^{++y++}"), "{}", doc.body);
+        assert!(
+            doc.body
+                .contains("<ins class=\"critic-add\">Added</ins> H<sub>2</sub>O x<sup>2</sup>"),
+            "{}",
+            doc.body
+        );
+    }
+}
+
+#[test]
 fn document_execution_is_nonce_isolated() {
     let a = make_html(
         "<img src=x onerror=alert(1)>",
@@ -438,9 +458,13 @@ fn wiki_links_folding_and_toc_preserve_intent() {
     for (marker, attr) in [("+", " open"), ("-", "")] {
         let doc = body(&format!("> [!NOTE]{marker} Title\n> Body"));
         assert!(doc.body.contains(&format!(
-            "<details class=\"callout callout-note\"{attr}><summary"
+            "<details class=\"callout callout-note\"{attr}><summary class=\"callout-title\">Title</summary>"
         )));
         assert!(doc.body.contains("Body"));
+        let marked = body(&format!("> [!NOTE]{marker} + Пример **текста**\n> Body"));
+        assert!(marked
+            .body
+            .contains(">+ Пример <strong>текста</strong></summary>"));
     }
     let s = "[TOC]\n\n## Test\n";
     assert_eq!(body(s).body, body(&s.replace('\n', "\r\n")).body);

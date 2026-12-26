@@ -249,7 +249,10 @@ impl CodeFenceScanner {
                     } else {
                         None
                     };
+                    // A block event can already contain the entire formula. Looking
+                    // past its closing tag would hide Markdown up to an unrelated div.
                     let end = closing
+                        .filter(|tag| !raw.contains(tag))
                         .and_then(|tag| {
                             source[range.end..]
                                 .find(tag)

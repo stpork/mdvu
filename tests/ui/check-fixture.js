@@ -206,6 +206,16 @@ window.__mdvuProfileDiagrams=true;
     if(fullControls)await window.__mdvuCheckControls({checks,metrics:performanceMetrics,article,nextFrame,pause,fullscreen:window.__mdvuTimingMode!=='timer'});
     checkpoint('controls-finished');
     if (document.getElementById('mdvu-one-screen')) {
+      const callouts = article.querySelector('#mdvu-one-screen .syntax-grid');
+      checks.foldedCalloutTitles = callouts?.querySelector('details:not([open]) summary')?.textContent === 'MkDocs ???'
+        && callouts.querySelector('details[open] summary')?.textContent === 'MkDocs ???+';
+      const editorial = article.querySelector('#mdvu-one-screen .editorial');
+      checks.editorialAfterMath = editorial?.querySelector('ins.critic-add')?.textContent === 'Added'
+        && editorial.querySelector('del.critic-del')?.textContent === 'removed'
+        && editorial.querySelector('mark.critic-mark')?.textContent === 'Important'
+        && editorial.querySelector('sub')?.textContent === '2'
+        && editorial.querySelector('sup')?.textContent === '2'
+        && editorial.querySelector('u')?.textContent === 'underlined';
       const probe = document.createElement('p');
       const token = 'mdvuQZ';
       const text = (token + ' αβ привет ').repeat(10000);

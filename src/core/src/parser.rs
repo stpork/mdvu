@@ -404,7 +404,11 @@ impl MarkdownParser {
                             return Some(kind.title_end(!matches!(event, Event::End(_))));
                         }
                         Event::Text(ref text) if range.start < start && start < range.end => {
-                            return Some(Event::Text(text.trim_start().to_owned().into()));
+                            // The folding marker may share a text event with the title.
+                            // Remove only the parsed prefix, preserving signs in the title.
+                            let prefix = &source[range.start..start];
+                            let title = text.strip_prefix(prefix).unwrap_or(text);
+                            return Some(Event::Text(title.to_owned().into()));
                         }
                         _ if range.end <= start => return None,
                         _ => {}
