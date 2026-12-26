@@ -16,31 +16,24 @@ pub struct VaultItem {
     pub children: Option<Vec<VaultItem>>,
 }
 
-pub const SUPPORTED_MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "txt"];
-pub const SUPPORTED_DIAGRAM_EXTENSIONS: &[&str] = &[
-    "mmd", "mermaid", "puml", "plantuml", "pu", "iuml", "wsd", "zenuml", "dot", "gv",
-];
+pub use crate::reader_policy::{SUPPORTED_DIAGRAM_EXTENSIONS, SUPPORTED_MARKDOWN_EXTENSIONS};
 
 pub fn is_supported_document(path: &Path) -> bool {
     is_markdown_file(path) || diagram_file_language(path).is_some()
 }
 
 fn diagram_file_language(path: &Path) -> Option<&'static str> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    match extension.as_str() {
-        "mmd" | "mermaid" => Some("mermaid"),
-        "puml" | "plantuml" | "pu" | "iuml" | "wsd" => Some("plantuml"),
-        "zenuml" => Some("zenuml"),
-        "dot" | "gv" => Some("dot"),
-        _ => None,
-    }
+    let extension = path.extension()?.to_str()?;
+    crate::reader_policy::DIAGRAM_LANGUAGES
+        .iter()
+        .find_map(|&(ext, language)| extension.eq_ignore_ascii_case(ext).then_some(language))
 }
 
 pub fn prepare_document_source<'a>(path: &Path, source: &'a str) -> std::borrow::Cow<'a, str> {
     let Some(language) = diagram_file_language(path) else {
         return source.into();
     };
-    let source = source.trim_start_matches('\u{feff}');
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     // Choose a delimiter that cannot occur inside the source.
     let (mut width, mut run, mut next) = (0, 0, 0);
     for pos in memchr::memchr_iter(b'~', source.as_bytes()) {
@@ -296,11 +289,7 @@ pub fn find_first_markdown(root: &Path) -> Option<PathBuf> {
 pub struct ZoomPolicy;
 
 impl ZoomPolicy {
-    pub const MIN_ZOOM: f64 = 0.10;
-    pub const MAX_ZOOM: f64 = 5.00;
-    pub const DEFAULT_ZOOM: f64 = 1.00;
-    pub const STEP: f64 = 0.10;
-    pub const SNAP_TOLERANCE: f64 = 0.025;
+    pub const DEFAULT_ZOOM: f64 = 1.0;
 
     #[inline]
     pub fn clamp(zoom: f64) -> f64 {
@@ -503,15 +492,18 @@ fn prune_cache(dir: &Path, budget: u64) {
             continue;
         }
         let Ok(time) = meta.modified() else { continue };
+        // Access timestamps may be disabled or coarse on a given filesystem.
+        // Fall back to the last successful publication in that case.
+        let recent = meta.accessed().map_or(time, |read| read.max(time));
         bytes += meta.len();
-        files.push((time, meta.len(), path));
+        files.push((recent, time, meta.len(), path));
     }
     files.sort_unstable();
-    for (time, len, path) in files {
+    for (recent, time, len, path) in files {
         if bytes <= budget
-            && time
+            && !recent
                 .elapsed()
-                .is_ok_and(|age| age.as_secs() < 60 * 60 * 24 * 90)
+                .is_ok_and(|age| age.as_secs() >= 60 * 60 * 24 * 90)
         {
             break;
         }
@@ -605,7 +597,7 @@ impl DiagramCache {
             }
         }
         let path = self.dir.join(format!("{key}.svg"));
-        if fs::metadata(&path).ok()?.len() > 10_000_000 {
+        if fs::metadata(&path).ok()?.len() > MAX_SVG_BYTES as u64 {
             return None;
         }
         let svg = fs::read_to_string(path).ok()?;
@@ -699,9 +691,43 @@ mod tests {
     }
 
     #[test]
+    fn cache_bounds_and_shared_hits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = DiagramCache {
+            dir: tmp.path().into(),
+            memory: RwLock::new(SvgMemory::default()),
+        };
+        let key = "f".repeat(64);
+        cache.remember(&key, "<svg></svg>");
+        let first = cache.read_shared(&key).unwrap();
+        let second = cache.read_shared(&key).unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        let oversized = format!("<svg>{}</svg>", "界".repeat(MAX_SVG_BYTES / 3));
+        assert!(!DiagramCache::is_safe_svg(&oversized));
+    }
+
+    #[test]
+    #[ignore = "large filesystem exercise"]
+    fn prune_ten_thousand_old_diagrams() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in 0..10_000 {
+            let file = fs::File::create(tmp.path().join(format!("{n:064x}.svg"))).unwrap();
+            file.set_len(16_384).unwrap();
+        }
+        let newest = tmp.path().join("f".repeat(64) + ".svg");
+        fs::write(&newest, "<svg></svg>").unwrap();
+        prune_cache(tmp.path(), DISK_BUDGET);
+        let used: u64 = fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().metadata().unwrap().len())
+            .sum();
+        assert!(used <= DISK_BUDGET && newest.is_file());
+    }
+
+    #[test]
     fn native_contract_matches_shared_examples() {
         let cases: serde_json::Value =
-            serde_json::from_str(include_str!("../../../tests/ui/shared-contract.json")).unwrap();
+            serde_json::from_str(include_str!("../../../scripts/reader-policy.json")).unwrap();
         let mut extensions = cases["markdown"].as_array().unwrap().clone();
         extensions.extend_from_slice(cases["windowsExtra"].as_array().unwrap());
         assert_eq!(

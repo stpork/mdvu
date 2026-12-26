@@ -1,4 +1,7 @@
 """Keep a fresh source checkout independent of local research/build artifacts."""
+import json
+import plistlib
+import sys
 import os
 from pathlib import Path
 import re
@@ -12,6 +15,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RepositoryTests(unittest.TestCase):
+    def test_shared_reader_policy_and_file_associations(self):
+        subprocess.run([sys.executable, ROOT/'scripts/generate-reader-policy.py', '--check'], check=True)
+        policy = json.loads((ROOT/'scripts/reader-policy.json').read_text())
+        plist = plistlib.loads((ROOT/'packaging/macos/Info.plist').read_bytes())
+        extensions = plist['UTImportedTypeDeclarations'][0]['UTTypeTagSpecification']['public.filename-extension']
+        self.assertEqual(set(extensions), set(policy['diagrams']))
+        self.assertEqual(set(plist['CFBundleDocumentTypes'][0]['CFBundleTypeExtensions']), set(policy['markdown']))
+        wix = (ROOT/'packaging/windows/mdvu.wxs').read_text()
+        for ext in policy['markdown'] + list(policy['diagrams']):
+            self.assertIn(f'Name=".{ext}" Type="string" Value="MDVu.MarkdownDocument"', wix)
+
     def test_no_local_artifacts_are_tracked(self):
         tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
         excluded = (".build/", ".swiftpm/", "target/", "dist/", "test-results/",

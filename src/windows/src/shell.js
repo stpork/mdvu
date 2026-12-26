@@ -4,6 +4,11 @@
   const ICON_DOC = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>`;
   const ICON_ARROW = `<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>`;
 
+  const {toc, items, path, policy} = window.__mdvuBootstrap;
+  delete window.__mdvuBootstrap;
+  window.__mdvuInitialTOC = toc;
+  window.__mdvuInitialVault = items;
+  window.__mdvuCurrentPath = path;
   window.__mdvuNavMode = 'tree';
 
   const preserveReadingAnchor = mutate => window.__mdvuPreserveReadingAnchor ? window.__mdvuPreserveReadingAnchor(mutate) : mutate();
@@ -13,7 +18,7 @@
   // Setup TOC sidebar
   function renderTOC(entries) {
     const container = document.getElementById('mdvu-toc-tree');
-    if (container) window.__mdvuBuildTOCTree(container, entries || [], window.__mdvuTOCPolicy, id => window.__mdvuScrollToFragment?.(id));
+    if (container) window.__mdvuBuildTOCTree(container, entries || [], policy, id => window.__mdvuScrollToFragment?.(id));
   }
 
   function flattenVault(list, out = []) {
@@ -160,7 +165,7 @@
     renderVault(window.__mdvuInitialVault, window.__mdvuCurrentPath);
   });
 
-  const tocSizing = window.__mdvuTOCPolicy;
+  const tocSizing = policy;
   // TOC defaults and drag limits share the same policy with AppKit.
   function setupResizer(resizerId, cssVar, isLeft) {
     const resizer = document.getElementById(resizerId);

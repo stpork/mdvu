@@ -278,7 +278,10 @@ import WebKit
         let service = DiagramRenderingService()
         var reply: [String: Any]?
         service.submit(owner: UUID(), request: ["id": "invalid", "renderer": "unknown", "source": "A"]) { reply = $0 }
-        #expect(reply?["error"] != nil)
+        #expect(reply?["error"] as? String == "Invalid diagram request")
+        let tooLong = String(repeating: "界", count: 333_334)
+        service.submit(owner: UUID(), request: ["id": "large", "renderer": "mermaid", "source": tooLong]) { reply = $0 }
+        #expect(reply?["error"] as? String == "Diagram source exceeds 1 MB")
         #expect(!service.hasRenderer)
     }
 

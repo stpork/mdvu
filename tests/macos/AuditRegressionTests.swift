@@ -4,6 +4,28 @@ import Testing
 @testable import mdvu
 
 struct AuditRegressionTests {
+    @Test func outOfOrderLoadsCannotReplaceTheCurrentDocument() {
+        var state = DocumentLoadState()
+        let first = state.beginRender()
+        let second = state.beginRender()
+        let completed = state.finish(second)
+        let staleCompletion = state.finish(first)
+        let staleFailure = state.fail(first)
+        #expect(completed && !staleCompletion && !staleFailure)
+        #expect(state.shellAvailable && state.isReady)
+        let recover = state.recoverProcess(at: 100)
+        let failed = state.fail(second)
+        #expect(recover && failed)
+        #expect(!state.shellAvailable && state.failed)
+        let lateCompletion = state.finish(second)
+        #expect(!lateCompletion)
+        let retry = state.beginRender()
+        let retried = state.finish(retry)
+        let repeated = state.recoverProcess(at: 110)
+        let later = state.recoverProcess(at: 131)
+        #expect(retried && !repeated && later)
+    }
+
     @MainActor @Test func unifiedNavigatorModesPreserveRootAndSelection() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let nested = directory.appendingPathComponent("Notes")

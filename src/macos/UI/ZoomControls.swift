@@ -2,10 +2,6 @@ import AppKit
 import WebKit
 
 enum ZoomPolicy {
-    static let minimum: CGFloat = 0.10
-    static let maximum: CGFloat = 5.00
-    static let step: CGFloat = 0.10
-
     static func clamp(_ value: CGFloat) -> CGFloat {
         min(max(value, minimum), maximum)
     }
@@ -14,7 +10,7 @@ enum ZoomPolicy {
         let scaled = clamp(value) / step
         let tick = scaled.rounded()
         let next = abs(scaled - tick) < 0.0001 ? tick + direction : (direction > 0 ? ceil(scaled) : floor(scaled))
-        return clamp(next / 10)
+        return clamp((next * step * 100).rounded() / 100)
     }
 
     static func nextStep(from current: CGFloat) -> CGFloat { stepped(current, direction: 1) }
@@ -31,10 +27,10 @@ enum ZoomPolicy {
 
     static func formatPercentage(_ magnification: CGFloat) -> String {
         let rawPercent = clamp(magnification) * 100.0
-        let roundedTo10 = (rawPercent / 10.0).rounded() * 10.0
+        let snapped = (rawPercent / (step * 100)).rounded() * step * 100
         let finalPercent: Int
-        if abs(rawPercent - roundedTo10) <= 2.5 {
-            finalPercent = Int(roundedTo10)
+        if abs(rawPercent - snapped) <= snapTolerance * 100 {
+            finalPercent = Int(snapped.rounded())
         } else {
             finalPercent = Int(rawPercent.rounded())
         }

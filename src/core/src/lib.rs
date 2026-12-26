@@ -3,6 +3,7 @@ pub mod ffi;
 pub mod navigator;
 pub mod parser;
 pub mod pipeline;
+mod reader_policy;
 pub mod template;
 
 pub use assets::*;

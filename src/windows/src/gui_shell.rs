@@ -24,13 +24,6 @@ pub fn build_gui_html(
             .replace('>', "\\u003e")
             .replace('&', "\\u0026")
     };
-    let toc_json = script_json(serde_json::to_string(toc).unwrap_or_else(|_| "[]".to_string()));
-    let vault_json =
-        script_json(serde_json::to_string(vault_items).unwrap_or_else(|_| "[]".to_string()));
-    let current_path_json = script_json(
-        serde_json::to_string(&current_file_path.unwrap_or(""))
-            .unwrap_or_else(|_| "\"\"".to_string()),
-    );
     let zoom_label = ZoomPolicy::format_percentage(zoom_level);
     let safe_vault_name = escape_html(vault_name);
     let safe_version = escape_html(VERSION);
@@ -39,6 +32,22 @@ pub fn build_gui_html(
     let toc_policy = include_str!("../../../assets/sidebar-policy.json").trim();
     let toc_sizing: serde_json::Value =
         serde_json::from_str(toc_policy).expect("Embedded sidebar policy");
+    #[derive(serde::Serialize)]
+    struct Bootstrap<'a> {
+        toc: &'a [TocEntry],
+        items: &'a [VaultItem],
+        path: &'a str,
+        policy: &'a serde_json::Value,
+    }
+    let initial = script_json(
+        serde_json::to_string(&Bootstrap {
+            toc,
+            items: vault_items,
+            path: current_file_path.unwrap_or_default(),
+            policy: &toc_sizing,
+        })
+        .expect("Serializable reader state"),
+    );
     let shell_css = include_str!("shell.css");
     let shell_js = include_str!("shell.js");
 
@@ -166,10 +175,7 @@ pub fn build_gui_html(
 
 <script nonce="{nonce}">
 {toc_tree_js}
-window.__mdvuInitialTOC = {toc_json};
-window.__mdvuInitialVault = {vault_json};
-window.__mdvuCurrentPath = {current_path_json};
-window.__mdvuTOCPolicy = {toc_policy};
+window.__mdvuBootstrap = {initial};
 {shell_js}
 </script>
 "##,

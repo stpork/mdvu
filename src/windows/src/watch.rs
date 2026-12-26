@@ -66,6 +66,7 @@ fn subscribe(
     let (tx, rx) = channel();
     let mut watcher = notify::recommended_watcher(tx)?;
     watcher.watch(dir, RecursiveMode::NonRecursive)?;
+    let directory = dir.to_path_buf();
     std::thread::spawn(move || {
         let mut pending: Option<(Instant, u64, PathBuf)> = None;
         loop {
@@ -83,6 +84,10 @@ fn subscribe(
                             | notify::EventKind::Remove(_)
                     ) =>
                 {
+                    if event.paths.iter().any(|p| same_path(p, &directory)) && !directory.is_dir() {
+                        let _ = proxy.send_event(UserEvent::WatchStatus(false));
+                        break;
+                    }
                     let Some(state) = state.upgrade() else { break };
                     let st = state.lock().unwrap();
                     if let Some(path) = &st.current_file {

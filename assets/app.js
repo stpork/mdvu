@@ -132,11 +132,15 @@ return window.__mdvuMermaidReady;
 const nativeDiagrams=()=>window.__mdvuNativeDiagramTransport;
 const diagramRequests=new Map,diagramSession=Math.random().toString(36).slice(2);
 window.__mdvuDiagramTimings=[];
+window.__mdvuDiagramStats={count:0,totalMs:0,errors:0};
 window.__mdvuDiagramResult=result=>{
   const request=diagramRequests.get(result.id);
   if(!request)return;
   diagramRequests.delete(result.id);
-  const timings=window.__mdvuDiagramTimings;
+  const timings=window.__mdvuDiagramTimings,stats=window.__mdvuDiagramStats;
+  stats.count++;
+  if(result.error)stats.errors++;
+  stats.totalMs+=Number(result.ms)||0;
   if(!window.__mdvuProfileDiagrams&&timings.length>=128)timings.shift();
   timings.push({type:result.type?.slice(0,128),ms:result.ms});
   if(result.error)request.reject(new Error(result.error));
@@ -669,6 +673,7 @@ function cancelDiagramJobs(){
   for(const request of diagramRequests.values())request.reject(new Error('Diagram cancelled'));
   diagramRequests.clear();
   window.__mdvuDiagramTimings.length=0;
+  window.__mdvuDiagramStats={count:0,totalMs:0,errors:0};
   for(const queue of [visibleQueue,diagramQueue]){
     queue.forEach(finishQueuedDiagram);
     queue.clear();

@@ -1465,6 +1465,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::Delivered(generation,success)=>{
                     let mut st=state.lock().unwrap();
                     if generation!=st.generation{return}
+                    if !success { eprintln!("WebView update failed for generation {generation}"); }
                     if success {
                         st.finish_history_update();
                         st.recovering=false;

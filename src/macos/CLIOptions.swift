@@ -35,13 +35,6 @@ enum MarkdownDialect: String, CaseIterable {
 enum ThemeChoice: String { case system, light, dark }
 
 enum MarkdownDocument {
-    static let supportedExtensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
-    static let diagramLanguages = [
-        "mmd": "mermaid", "mermaid": "mermaid",
-        "puml": "plantuml", "plantuml": "plantuml", "pu": "plantuml", "iuml": "plantuml", "wsd": "plantuml",
-        "zenuml": "zenuml", "dot": "dot", "gv": "dot"
-    ]
-
     static var supportedDocumentExtensions: [String] {
         (Array(supportedExtensions) + Array(diagramLanguages.keys)).sorted()
     }

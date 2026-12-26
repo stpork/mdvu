@@ -1284,7 +1284,7 @@ struct MarkdownParserTests {
             let zoom: [[Double]]
         }
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("ui/shared-contract.json")
+            .deletingLastPathComponent().appendingPathComponent("scripts/reader-policy.json")
         let examples = try JSONDecoder().decode(Examples.self, from: Data(contentsOf: url))
         #expect(Set(examples.markdown) == MarkdownDocument.supportedExtensions)
         #expect(examples.diagrams == MarkdownDocument.diagramLanguages)
