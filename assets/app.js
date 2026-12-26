@@ -586,6 +586,16 @@ function searchFind(q){
   }
   return stepFind(1);
 }
+// A single long, mixed-script text node makes layout during scrollIntoView
+// expensive. Split only the temporary text around matches, never a surrogate pair.
+function appendFindText(fragment,text,start,end){
+  while(start<end){
+    let stop=Math.min(start+2048,end);
+    if(stop<end&&text.codePointAt(stop-1)>0xffff)stop--;
+    fragment.append(text.slice(start,stop));
+    start=stop;
+  }
+}
 function highlightRun(result,nodes,from,to){
   let offset=0,firstCurrent;
   const {start,offsets}=result;
@@ -598,7 +608,7 @@ function highlightRun(result,nodes,from,to){
       let last=0;
       while(i<offsets.length&&offsets[i]<end&&start+i/2<to){
         const left=Math.max(offsets[i]-offset,0),right=Math.min(offsets[i+1],end)-offset;
-        if(left>last)frag.append(node.data.slice(last,left));
+        if(left>last)appendFindText(frag,node.data,last,left);
         const svg=node.parentElement.namespaceURI==='http://www.w3.org/2000/svg';
         const mark=svg?document.createElementNS('http://www.w3.org/2000/svg','tspan'):document.createElement('mark');
         const current=start+i/2===currentIndex;
@@ -610,7 +620,7 @@ function highlightRun(result,nodes,from,to){
         if(offsets[i+1]>end)break;
         i+=2;
       }
-      if(last<node.length)frag.append(node.data.slice(last));
+      if(last<node.length)appendFindText(frag,node.data,last,node.length);
       restoredNodes.push([node,[...frag.childNodes]]);
       node.replaceWith(frag);
     }

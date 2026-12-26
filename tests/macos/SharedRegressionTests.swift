@@ -99,6 +99,32 @@ struct SharedRegressionTests {
         #expect(result == "istanbul|ος|a|percent%20id|my-header,true,true,10000,true,10000,1,1,true,1")
     }
 
+    @MainActor @Test func findKeepsLongMixedTextIntactAroundTemporaryMarks() async throws {
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        view.loadHTMLString(HTMLDocument.make(body: "<p id='mixed'>Search</p>", title: "Find", theme: .light), baseURL: nil)
+        defer { view.stopLoading() }
+        try await ready(view)
+        let intact = try await view.evaluateJavaScriptValue("""
+        (()=>{
+          const p=document.getElementById('mixed');
+          const gap='a'.repeat(2047)+'🦊'+' αβ привет '.repeat(4000);
+          const text='hit'+gap+'hit'+gap;
+          p.textContent=text;
+          const original=p.firstChild, find=window.__mdvuFind;
+          const hits=find.search('hit');
+          const pieces=[...p.childNodes].filter(n=>n.nodeType===Node.TEXT_NODE);
+          const bounded=pieces.every(n=>n.length<=2048 && !/[\\uD800-\\uDFFF]/u.test(n.data));
+          const current=find.previous().current;
+          const highlighted=p.querySelector('.find-current')===p.querySelectorAll('mark')[1];
+          const same=p.textContent===text;
+          find.clear();
+          return hits.count===2 && current===2 && highlighted && bounded && same
+            && p.childNodes.length===1 && p.firstChild===original && original.data===text;
+        })()
+        """)
+        #expect(intact as? Bool == true)
+    }
+
     @MainActor @Test func articleReplacementReleasesObserversAndPreservesIDs() async throws {
         let config = WKWebViewConfiguration()
         config.userContentController.addUserScript(WKUserScript(source: """

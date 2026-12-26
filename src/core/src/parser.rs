@@ -315,6 +315,31 @@ pub(crate) fn headings_only(source: &str) -> Vec<TocEntry> {
     headings.entries
 }
 
+// Keep escape-heavy blocks bounded without making the HTML writer dispatch
+// a pair of small writes per entity. Slice only at UTF-8 boundaries.
+fn code_chunk<'a>(remaining: &mut &'a str) -> Event<'a> {
+    let end = remaining.floor_char_boundary(16 * 1024);
+    let (chunk, tail) = remaining.split_at(end);
+    *remaining = tail;
+    if memchr::memchr3(b'&', b'<', b'>', chunk.as_bytes()).is_none() {
+        return Event::Html(chunk.into());
+    }
+    let mut out = Vec::with_capacity(chunk.len() * 3);
+    for &byte in chunk.as_bytes() {
+        match byte {
+            b'&' => out.extend_from_slice(b"&amp;"),
+            b'<' => out.extend_from_slice(b"&lt;"),
+            b'>' => out.extend_from_slice(b"&gt;"),
+            _ => out.push(byte),
+        }
+    }
+    Event::Html(
+        String::from_utf8(out)
+            .expect("only ASCII bytes replaced")
+            .into(),
+    )
+}
+
 impl MarkdownParser {
     pub fn new(diagram_theme: &str) -> Self {
         Self {
@@ -349,9 +374,13 @@ impl MarkdownParser {
         finder.kinds(&[linkify::LinkKind::Url, linkify::LinkKind::Email]);
         let mut quotes = Vec::new();
         let mut title_start = None;
-        let stream = events(source)
-            .into_offset_iter()
-            .filter_map(|(event, range)| {
+        let mut input = events(source).into_offset_iter();
+        let mut pending = "";
+        let stream = std::iter::from_fn(|| {
+            if !pending.is_empty() {
+                return Some(code_chunk(&mut pending));
+            }
+            input.find_map(|(event, range)| {
                 if let Event::Start(Tag::BlockQuote(_)) = event {
                     let line = source[range.clone()].lines().next().unwrap_or("");
                     if let Some((kind, offset, html)) = Callout::open(line) {
@@ -489,6 +518,12 @@ impl MarkdownParser {
                     }
                     Event::Text(text) if inside_code_block.is_some() => {
                         if inside_code_block.as_deref() == Some("") {
+                            if let CowStr::Borrowed(raw) = text {
+                                if raw.len() >= 1024 {
+                                    pending = raw;
+                                    return Some(code_chunk(&mut pending));
+                                }
+                            }
                             Some(Event::Text(text))
                         } else {
                             code_buffer.push_str(&text);
@@ -514,7 +549,8 @@ impl MarkdownParser {
                     }
                     _ => Some(event),
                 }
-            });
+            })
+        });
 
         let mut html_out = String::with_capacity(source.len() + source.len() / 2);
         html::push_html(&mut html_out, stream);
@@ -539,6 +575,29 @@ impl MarkdownParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_code_matches_html_writer_across_utf8_and_chunk_boundaries() {
+        let parser = MarkdownParser::new("light");
+        for size in [1022, 1023, 1024, 16381, 16382, 16383, 16384, 32767] {
+            let prefix = "x".repeat(size);
+            for code in [
+                prefix.clone(),
+                format!("{prefix}🦊Привет &<> \"' </code><script>&lt;"),
+                format!("{prefix}{}", "é&<abcd>\n".repeat(4096)),
+            ] {
+                let markdown = format!("~~~text\n{code}\n~~~\n\nAfter *code*.");
+                let mut expected = String::new();
+                html::push_html(&mut expected, events(&markdown));
+                let rendered = parser.render(&markdown);
+                assert_eq!(
+                    rendered.body.trim_end(),
+                    expected.trim_end(),
+                    "prefix {size}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn test_tagfilter_disarms_script_while_preserving_style() {

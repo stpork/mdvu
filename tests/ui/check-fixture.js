@@ -205,6 +205,30 @@ window.__mdvuProfileDiagrams=true;
     checkpoint('controls');
     if(fullControls)await window.__mdvuCheckControls({checks,metrics:performanceMetrics,article,nextFrame,pause,fullscreen:window.__mdvuTimingMode!=='timer'});
     checkpoint('controls-finished');
+    if (document.getElementById('mdvu-one-screen')) {
+      const probe = document.createElement('p');
+      const token = 'mdvuQZ';
+      const text = (token + ' αβ привет ').repeat(10000);
+      probe.textContent = text;
+      const original = probe.firstChild;
+      article.append(probe);
+      const find = window.__mdvuFind;
+      try {
+        const begin = performance.now();
+        const hits = find.search(token);
+        performanceMetrics.longParagraphFindMs = performance.now() - begin;
+        const marks = probe.querySelectorAll('.find-match');
+        checks.longParagraphFind = hits.count === 10000 && marks.length > 0 && marks.length <= 128
+          && marks[0].classList.contains('find-current') && probe.textContent === text;
+        checks.longParagraphWrap = find.previous().current === 10000
+          && probe.querySelector('.find-current')?.textContent === token && find.next().current === 1;
+      } finally {
+        find.clear();
+        checks.longParagraphRestore = probe.childNodes.length === 1
+          && probe.firstChild === original && original.data === text;
+        probe.remove();
+      }
+    }
     await pause(400);
     // Keep the window at its initial reading position for the captured screenshot.
     document.getElementById('mdvu-main-content')?.scrollTo(0,0); window.scrollTo(0,0);

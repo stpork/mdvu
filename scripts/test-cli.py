@@ -88,6 +88,14 @@ class NativeCLI(unittest.TestCase):
         result = subprocess.run([BINARY, str(path), *flags], cwd=self.root, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
         return result.stdout.decode("utf-8")
+    def test_escape_heavy_code_keeps_unicode_and_following_paragraph(self):
+        from html import escape
+        code = ("&<abcd>\n" * 131072) + "🦊 Привет </code> &lt;\n"
+        output = self.run_cli(f"~~~text\n{code}~~~\n\nAfter *code*.", "--stdout")
+        # Avoid dumping a multi-megabyte string on a failing CI run.
+        self.assertTrue(('>' + escape(code, quote=False) + '</code></pre>') in output)
+        self.assertIn('<p>After <em>code</em>.</p>', output)
+
     def test_auto_dialect_and_explicit_override(self):
         source = "---\r\ndialect: obsidian\r\n---\r\n[[Architecture Overview]]"
         html = self.run_cli(source, "--stdout")
