@@ -127,7 +127,7 @@ When the release includes `mdvu.json`, Scoop can install the portable package:
 scoop install https://github.com/stpork/mdvu/releases/latest/download/mdvu.json
 ```
 
-The build also generates WinGet and Chocolatey submission templates. Generation does **not** publish them to the public registries; use MSI or ZIP unless a registry listing has been verified.
+The WinGet singleton manifest describes the MSI. The Scoop manifest points to the portable ZIP. The build also generates a Chocolatey submission template. Generation does **not** publish them to the public registries; use MSI or ZIP unless a registry listing has been verified.
 
 #### Option C: Portable ZIP Archive
 1. Download **`mdvu-X.Y.Z-windows-x86_64.zip`** from [Releases](https://github.com/stpork/mdvu/releases).

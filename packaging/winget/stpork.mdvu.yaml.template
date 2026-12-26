@@ -36,13 +36,5 @@ Installers:
     InstallerUrl: https://github.com/stpork/mdvu/releases/download/vVERSION_PLACEHOLDER/mdvu-VERSION_PLACEHOLDER-windows-x86_64.msi
     InstallerSha256: MSI_SHA256_PLACEHOLDER
     UpgradeBehavior: install
-  - Architecture: x64
-    InstallerType: zip
-    NestedInstallerType: portable
-    NestedInstallerFiles:
-      - RelativeFilePath: mdvu.exe
-        PortableCommandAlias: mdvu
-    InstallerUrl: https://github.com/stpork/mdvu/releases/download/vVERSION_PLACEHOLDER/mdvu-VERSION_PLACEHOLDER-windows-x86_64.zip
-    InstallerSha256: ZIP_SHA256_PLACEHOLDER
 ManifestType: singleton
 ManifestVersion: 1.6.0

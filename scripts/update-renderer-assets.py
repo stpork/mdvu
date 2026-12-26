@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import time
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,8 +22,24 @@ for name in ('package.json', 'package-lock.json'):
 subprocess.run(['npm', 'ci', '--prefix', str(BUILD), '--ignore-scripts', '--no-audit', '--no-fund'], check=True)
 modules = BUILD / 'node_modules'
 stdlib = json.loads((LOCK / 'stdlib-lock.json').read_text())
+def download_stdlib(url):
+    # A shared GitHub runner can hit the raw CDN's connection limit. Both
+    # endpoints identify the same tag. The pinned digest is mandatory on either.
+    mirror = url.replace("https://raw.githubusercontent.com/plantuml/plantuml/",
+                         "https://cdn.jsdelivr.net/gh/plantuml/plantuml@")
+    for attempt, endpoint in enumerate((url, mirror, url, mirror)):
+        try:
+            with urllib.request.urlopen(endpoint, timeout=30) as response:
+                return response.read()
+        except (urllib.error.URLError, TimeoutError) as error:
+            if attempt == 3:
+                raise
+            print(f"Standard library fetch failed ({error}), retrying", flush=True)
+            time.sleep(2**attempt)
+
+
 for name, library in stdlib.items():
-    source = urllib.request.urlopen(library['url'], timeout=30).read()
+    source = download_stdlib(library['url'])
     if hashlib.sha256(source).hexdigest() != library['sha256']:
         raise ValueError(f'Stdlib integrity mismatch: {name}')
     (BUILD / (name + '.min.js')).write_bytes(source)

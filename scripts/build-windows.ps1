@@ -117,6 +117,7 @@ try {
     if ($Extract.ExitCode -ne 0) { throw "WiX extraction failed: $($Extract.ExitCode). See $WixLog" }
     $WixExe = Join-Path $WixRoot 'PFiles64\WiX Toolset v7.0\bin\wix.exe'
     $WixUI = Join-Path $WixRoot 'CFiles64\WixToolset\extensions\WixToolset.UI.wixext\7.0.1\wixext7\WixToolset.UI.wixext.dll'
+    (Get-Item $WixExe).VersionInfo.ProductVersion | Set-Content -Path "target/wix-version.txt"
     & $WixExe build -acceptEula wix7 -arch x64 -ext $WixUI -culture en-US -d "Version=$Version" -d "DistDir=$DistDir" -d "DynamicLoader=$DynamicLoader" -pdbtype none -o $MsiPath packaging/windows/mdvu.wxs
     if ($LASTEXITCODE -ne 0) { throw "WiX build failed with exit code $LASTEXITCODE" }
 } finally {
@@ -134,25 +135,29 @@ if (Test-Path "packaging/scoop/mdvu.json.template") {
         -replace "VERSION_PLACEHOLDER", $Version `
         -replace "SHA256_PLACEHOLDER", $ZipHash
     Set-Content -Path "dist/mdvu.json" -Value $ScoopContent -Encoding UTF8
+    $Scoop = Get-Content "dist/mdvu.json" -Raw | ConvertFrom-Json
+    $ExpectedUrl = "https://github.com/stpork/mdvu/releases/download/v$Version/$(Split-Path $ZipPath -Leaf)"
+    if ($Scoop.version -ne $Version -or $Scoop.architecture.'64bit'.url -cne $ExpectedUrl -or $Scoop.architecture.'64bit'.hash -ne $ZipHash) {
+        throw 'Scoop manifest does not describe the portable ZIP'
+    }
 }
 
 if (Test-Path "packaging/winget/stpork.mdvu.yaml.template") {
     $WingetContent = (Get-Content "packaging/winget/stpork.mdvu.yaml.template" -Raw) `
         -replace "VERSION_PLACEHOLDER", $Version `
-        -replace "MSI_SHA256_PLACEHOLDER", $MsiHash.ToUpper() `
-        -replace "ZIP_SHA256_PLACEHOLDER", $ZipHash.ToUpper()
+        -replace "MSI_SHA256_PLACEHOLDER", $MsiHash.ToUpperInvariant()
     $Manifest = "dist/stpork.mdvu.yaml"
     Set-Content -Path $Manifest -Value $WingetContent -Encoding utf8
     $Generated = [IO.File]::ReadAllText((Resolve-Path $Manifest)).Replace("`r", "")
     if ($Generated.Contains('_PLACEHOLDER') -or -not $Generated.Contains("PackageVersion: $Version`n")) {
         throw 'WinGet manifest version or template mismatch'
     }
-    foreach ($Package in @($MsiPath, $ZipPath)) {
-        $Url = "https://github.com/stpork/mdvu/releases/download/v$Version/$(Split-Path $Package -Leaf)"
-        $Digest = (Get-FileHash -Path $Package -Algorithm SHA256).Hash.ToUpperInvariant()
-        if (-not $Generated.Contains("    InstallerUrl: $Url`n    InstallerSha256: $Digest`n")) {
-            throw "WinGet manifest does not describe $Package"
-        }
+    # WinGet singleton manifests allow exactly one installer. Scoop carries the ZIP.
+    $Url = "https://github.com/stpork/mdvu/releases/download/v$Version/$(Split-Path $MsiPath -Leaf)"
+    $Digest = $MsiHash.ToUpperInvariant()
+    if ([regex]::Matches($Generated, '(?m)^    InstallerUrl:').Count -ne 1 -or
+        -not $Generated.Contains("    InstallerUrl: $Url`n    InstallerSha256: $Digest`n")) {
+        throw "WinGet manifest does not describe $MsiPath"
     }
     if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
         & winget.exe validate --manifest $Manifest

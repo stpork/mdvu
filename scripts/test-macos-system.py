@@ -95,7 +95,14 @@ if args.resume and (output/'results.json').exists():
     previous = json.loads((output/'results.json').read_text())
     if any(previous.get(key) != results[key] for key in ('binarySha256','coreSha256','runtimeManifest','warmPasses','auditSha256','controls','fixtureRoot','reportOnly')):
         raise SystemExit('Cannot resume: build or benchmark settings changed')
-    results['fixtures'] = [item for item in previous['fixtures'] if item['fixture'] in requested and item['passed'] and item.get('scriptSha256') == script_hash(item['fixture']) and item.get('fixtureSha256') == hashlib.sha256((fixture_root/item['fixture']).read_bytes()).hexdigest()]
+    for item in previous['fixtures']:
+        key = item['fixture']
+        if key not in requested or not item['passed'] or item.get('scriptSha256') != script_hash(key):
+            continue
+        if item.get('fixtureSha256') == hashlib.sha256(requested[key].read_bytes()).hexdigest():
+            results['fixtures'].append(item)
+    # A fully reused subset never enters the body of the loop below.
+    (output/'results.json').write_text(json.dumps(results, ensure_ascii=False, indent=2))
 for fixture in fixtures:
     name = fixture.relative_to(fixture_root).as_posix()
     if any(item['fixture'] == name for item in results['fixtures']): continue

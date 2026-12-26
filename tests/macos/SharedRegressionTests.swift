@@ -64,6 +64,41 @@ struct SharedRegressionTests {
         #expect(safe as? Bool == true)
         #expect(try await view.evaluateJavaScriptValue("getComputedStyle(document.getElementById('audit-style')).color") as? String == "rgb(1, 2, 3)")
     }
+    @MainActor @Test func headingFragmentsAndBoundedSearchSurviveRepeatedEdits() async throws {
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 820, height: 600))
+        let body = """
+        <h1>İSTANBUL</h1><h1>ΟΣ</h1><h1>A<sup class="footnote-reference">1</sup></h1>
+        <h1 id="percent%20id">Exact</h1><h2>My Header</h2>
+        <a id="encoded" href="#percent%2520id">exact</a>
+        <p>cross <em>format</em></p><p id="repeated">\(String(repeating: "row ", count: 10000))</p>
+        """
+        view.loadHTMLString(HTMLDocument.make(body: body, title: "Links", theme: .light), baseURL: nil)
+        defer { view.stopLoading() }
+        try await ready(view)
+        let result = try await view.evaluateJavaScriptValue("""
+        (() => {
+          const ids = [...document.querySelectorAll('h1,h2')].map(h=>h.id);
+          const click = new MouseEvent('click',{bubbles:true,cancelable:true});
+          document.getElementById('encoded').dispatchEvent(click);
+          const exact = click.defaultPrevented && document.querySelector('#encoded').hash==='#percent%2520id';
+          const fallback = window.__mdvuScrollToFragment('My Header',false);
+          const find = window.__mdvuFind;
+          const hits = find.search('row');
+          const bounded = document.querySelectorAll('.find-match').length<=128;
+          const last = find.previous().current;
+          const first = find.next().current;
+          const split = find.search('cross format').count;
+          find.clear();
+          const restored = document.querySelector('#repeated').textContent==='row '.repeat(10000);
+          document.querySelector('#repeated').textContent='updated';
+          const refreshed = find.search('updated').count;
+          find.clear();
+          return [ids.join('|'),exact,fallback,hits.count,bounded,last,first,split,restored,refreshed].join(',');
+        })()
+        """) as? String
+        #expect(result == "istanbul|ος|a|percent%20id|my-header,true,true,10000,true,10000,1,1,true,1")
+    }
+
     @MainActor @Test func articleReplacementReleasesObserversAndPreservesIDs() async throws {
         let config = WKWebViewConfiguration()
         config.userContentController.addUserScript(WKUserScript(source: """

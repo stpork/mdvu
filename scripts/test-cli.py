@@ -54,6 +54,29 @@ class NativeCLI(unittest.TestCase):
                 result = subprocess.run([BINARY, *args], input=b"bad\xff", cwd=self.root,
                                         capture_output=True, timeout=15)
                 self.assertNotEqual(result.returncode, 0)
+    def test_standalone_reports_missing_or_corrupt_engine(self):
+        app = pathlib.Path(BINARY).parent.parent.parent
+        if sys.platform != 'darwin' or not (app/'Contents/Resources/mermaid.br').is_file():
+            self.skipTest("Only Universal macOS packages use external renderer assets")
+        import shutil
+        copy = self.root/'Copy.app'
+        shutil.copytree(app, copy)
+        binary = copy/'Contents/MacOS/mdvu'
+        engine = copy/'Contents/Resources/mermaid.br'
+        destination = self.root/'out.html'
+        for data in (None, b'broken'):
+            if data is None:
+                engine.unlink()
+            else:
+                engine.write_bytes(data)
+            result = subprocess.run([binary, '-', '--standalone', '-o', destination],
+                                    input=b'```mermaid\ngraph TD; A-->B\n```\n',
+                                    env={**os.environ,'MDVU_CACHE_DIR':str(self.root/'empty')},
+                                    capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b'could not export HTML', result.stderr)
+            self.assertFalse(destination.exists())
+
     def test_version_matches_release_metadata(self):
         version = (pathlib.Path(__file__).resolve().parents[1] / 'version.txt').read_text().strip()
         result = subprocess.run([BINARY, '--version'], cwd=self.root, capture_output=True, text=True, timeout=30)

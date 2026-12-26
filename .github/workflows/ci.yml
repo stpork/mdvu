@@ -82,6 +82,17 @@ jobs:
       - name: Verify all native WebKit fixtures
         id: native-fixtures
         run: |
+          mkdir -p test-results/native-fixtures-macos
+          {
+            git rev-parse HEAD
+            rustc -Vv
+            cargo llvm-cov --version
+            swift --version
+            xcodebuild -version
+            xcrun --show-sdk-version
+            cargo tree --locked -p mdvu-core
+          } > test-results/native-fixtures-macos/toolchain.txt
+          cp scripts/runtime-assets/manifest.json test-results/native-fixtures-macos/
           python3 scripts/test-macos-system.py --timer-only --fail-fast --output test-results/native-fixtures-macos
           python3 scripts/test-macos-system.py --timer-only --fixture test-heavy.md --fixture test-diagrams.md --audit-script tests/ui/check-visible-diagrams.js --output test-results/native-fixtures-macos/visible-before-zoom
           python3 scripts/test-macos-system.py --timer-only --fixture test-diagrams.md --fixture runtime/plantuml-stdlib.md --fixture runtime/dependency-upgrades.md --audit-script tests/ui/check-content.js --output test-results/native-fixtures-macos/catalogue
@@ -268,8 +279,17 @@ jobs:
         id: native-fixtures
         shell: pwsh
         run: |
-          rustc -Vv
-          Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Directory -ErrorAction SilentlyContinue | Select-Object Name
+          $dir = 'test-results/native-fixtures-windows'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          @(
+            git rev-parse HEAD
+            rustc -Vv
+            cargo llvm-cov --version
+            "WiX $((Get-Content target/wix-version.txt -Raw).Trim())"
+            Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Directory -ErrorAction SilentlyContinue | ForEach-Object { "WebView2 $($_.Name)" }
+            cargo tree --locked -p mdvu-windows
+          ) | Set-Content "$dir/toolchain.txt"
+          Copy-Item scripts/runtime-assets/manifest.json $dir
           ./scripts/test-windows-system.ps1 -Exe dist/windows/mdvu.exe -TimerOnly -SampleSeconds 1 -BenchmarkRuns 3 -Output test-results/native-fixtures-windows
           foreach ($fixture in @('test-diagrams.md','plantuml-stdlib.md','dependency-upgrades.md')) {
             ./scripts/test-windows-system.ps1 -Exe dist/windows/mdvu.exe -FixtureFilter $fixture -AuditScript tests/ui/check-content.js -TimerOnly -SampleSeconds 1 -BenchmarkRuns 1 -Output "test-results/native-fixtures-windows/catalogue/$fixture"
@@ -312,7 +332,7 @@ jobs:
       - name: Rebuild and compare locked offline engines
         run: |
           rustc -Vv
-          npx --yes --package=node@26.15.1 --package=npm@12.2.3 -c 'node --version && python3 scripts/update-renderer-assets.py'
+          npx --yes --package=node@26.15.1 --package=npm@12.2.3 -c 'test "$(node --version)" = v26.15.1 && npm --version && python3 scripts/update-renderer-assets.py'
           git diff --exit-code -- assets/*.br scripts/runtime-assets/manifest.json
           node --test tests/ui/*.test.cjs
       - name: Check Rust formatting and lints
@@ -320,6 +340,12 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy -p mdvu-core --all-targets -- -D warnings
       - run: cargo test -p mdvu-core
+      - name: Test the current Rust stable independently of the packaging toolchain
+        run: |
+          rustup update stable --no-self-update
+          if [ "$(rustc +stable --version)" != "$(rustc --version)" ]; then
+            cargo +stable test --locked -p mdvu-core
+          fi
       - name: Verify release packages and embedded renderer integrity
         run: python3 -m unittest discover -s tests -p 'test_*.py'
 

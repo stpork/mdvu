@@ -32,6 +32,15 @@ class VersionTests(unittest.TestCase):
         for name in ("mdvu-core", "mdvu-windows"):
             self.assertEqual(next(p["version"] for p in lock["package"] if p["name"] == name), expected)
 
+    def test_windows_singleton_and_portable_manifest(self):
+        manifest = (ROOT / 'packaging/winget/stpork.mdvu.yaml.template').read_text()
+        self.assertIn('ManifestType: singleton', manifest)
+        self.assertEqual(manifest.count('InstallerUrl:'), 1)
+        self.assertIn('VERSION_PLACEHOLDER-windows-x86_64.msi', manifest)
+        self.assertIn('InstallerSha256: MSI_SHA256_PLACEHOLDER', manifest)
+        scoop = json.loads((ROOT / 'packaging/scoop/mdvu.json.template').read_text())
+        self.assertTrue(scoop['architecture']['64bit']['url'].endswith('VERSION_PLACEHOLDER-windows-x86_64.zip'))
+
     def test_current_release_versions_agree(self):
         self.assert_versions(ROOT, (ROOT / "version.txt").read_text().strip())
 
