@@ -249,7 +249,6 @@ public final class MdvuCoreBridge: @unchecked Sendable {
 
     public func render(
         source: String,
-        htmlOnly: Bool = false,
         title: String? = nil,
         dialect: String? = nil,
         theme: String = "system",
@@ -259,6 +258,39 @@ public final class MdvuCoreBridge: @unchecked Sendable {
         isDialectExplicit: Bool = false,
         enableDiagrams: Bool = true
     ) -> (html: String, tocJSON: String)? {
+        withRenderedDocument(source: source, title: title, dialect: dialect, theme: theme,
+                             fullWidth: fullWidth, baseURL: baseURL, embedEngines: embedEngines,
+                             isDialectExplicit: isDialectExplicit, enableDiagrams: enableDiagrams,
+                             htmlOnly: false) { html, toc in
+            (html: String(cString: html), tocJSON: toc)
+        }
+    }
+
+    /// Synchronously consume the borrowed Rust buffer before freeing its document.
+    /// No Swift String or second UTF-8 allocation is needed for file or stdout.
+    func exportHTML(
+        source: String, title: String, dialect: String, theme: String, fullWidth: Bool,
+        baseURL: URL?, embedEngines: Bool, isDialectExplicit: Bool, enableDiagrams: Bool,
+        output: URL?
+    ) -> Result<Void, Error>? {
+        withRenderedDocument(source: source, title: title, dialect: dialect, theme: theme,
+                             fullWidth: fullWidth, baseURL: baseURL, embedEngines: embedEngines,
+                             isDialectExplicit: isDialectExplicit, enableDiagrams: enableDiagrams,
+                             htmlOnly: true) { html, _ in
+            let bytes = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: html),
+                             count: strlen(html), deallocator: .none)
+            return Result {
+                if let output { try bytes.write(to: output, options: .atomic) }
+                else { try FileHandle.standardOutput.write(contentsOf: bytes) }
+            }
+        }
+    }
+
+    private func withRenderedDocument<T>(
+        source: String, title: String?, dialect: String?, theme: String, fullWidth: Bool,
+        baseURL: URL?, embedEngines: Bool, isDialectExplicit: Bool, enableDiagrams: Bool,
+        htmlOnly: Bool, consume: (UnsafePointer<CChar>, String) -> T
+    ) -> T? {
         guard isAvailable,
               let fnRender = htmlOnly ? (fnExport ?? fnRender) : fnRender,
               let fnGetHtml = fnGetHtml,
@@ -288,10 +320,10 @@ public final class MdvuCoreBridge: @unchecked Sendable {
                             }
                             defer { fnFreeDoc(doc) }
 
-                            let html = fnGetHtml(doc).map { String(cString: $0) } ?? ""
+                            guard let html = fnGetHtml(doc) else { return nil }
                             let toc = htmlOnly ? "[]" : (fnGetToc(doc).map { String(cString: $0) } ?? "[]")
 
-                            return (html: html, tocJSON: toc)
+                            return consume(html, toc)
                         }
                     }
                 }

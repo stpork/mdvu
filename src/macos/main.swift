@@ -86,33 +86,19 @@ if options.isHeadless {
         exit(EXIT_SUCCESS)
     }
 
-    if let rendered = MdvuCoreBridge.shared.render(
-           source: inputContent,
-           htmlOnly: true,
-           title: docTitle,
-           dialect: dialectStr,
-           theme: options.theme.rawValue,
-           fullWidth: options.fullWidth ?? false,
-           baseURL: baseURL,
-           embedEngines: options.standalone,
-           isDialectExplicit: options.isDialectExplicit,
-           enableDiagrams: options.mermaid
-       ) {
-        if let outPath = options.outputPath {
-            do {
-                try rendered.html.write(toFile: outPath, atomically: true, encoding: .utf8)
-                exit(EXIT_SUCCESS)
-            } catch {
-                fputs("mdvu: error writing output to '\(outPath)': \(error.localizedDescription)\n", stderr)
-                exit(EXIT_FAILURE)
-            }
-        } else {
-            FileHandle.standardOutput.write(Data(rendered.html.utf8))
-            exit(EXIT_SUCCESS)
-        }
-    } else {
-        fputs("mdvu: could not export HTML. Check the input and required offline engine resources\n", stderr)
-        exit(EXIT_FAILURE)
+    guard let result = MdvuCoreBridge.shared.exportHTML(
+        source: inputContent, title: docTitle, dialect: dialectStr, theme: options.theme.rawValue,
+        fullWidth: options.fullWidth ?? false, baseURL: baseURL, embedEngines: options.standalone,
+        isDialectExplicit: options.isDialectExplicit, enableDiagrams: options.mermaid,
+        output: options.outputPath.map { URL(fileURLWithPath: $0) }
+    ) else {
+        fail("could not export HTML. Check the input and required offline engine resources")
+    }
+    do {
+        try result.get()
+        exit(EXIT_SUCCESS)
+    } catch {
+        fail("error writing output to '\(options.outputPath ?? "stdout")': \(error.localizedDescription)")
     }
 }
 

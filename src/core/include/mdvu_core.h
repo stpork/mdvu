@@ -88,6 +88,10 @@ MdvuDocument* mdvu_render_to_html(
 MdvuDocument* mdvu_render_body_bytes(const char* source, size_t source_len, const char* dialect, bool explicit_dialect, const char* theme, bool diagrams);
 MdvuDocument* mdvu_render_to_html_bytes(const char* source, size_t source_len, const char* title, const char* dialect, const char* theme, bool full_width, const char* base, bool embed, bool explicit_dialect, bool diagrams);
 
+/** Export the HTML field only. Returns NULL on input or runtime failure.
+ * Borrow HTML via mdvu_document_get_html(), then release with mdvu_document_free(). */
+MdvuDocument* mdvu_export_html_bytes(const char* source, size_t source_len, const char* title, const char* dialect, const char* theme, bool full_width, const char* base, bool embed, bool explicit_dialect, bool diagrams);
+
 /**
  * Retrieves the generated HTML string from an MdvuDocument.
  * The pointer is valid until mdvu_document_free is called.
