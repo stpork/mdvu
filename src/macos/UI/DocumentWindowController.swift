@@ -200,6 +200,23 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
         webView.navigationDelegate = self
         Self.scriptHandlerNames.forEach { webView.configuration.userContentController.add(WeakScriptMessageHandler(self), name: $0) }
+        if AppBundle.isStoreBuild {
+            // Sandboxed WebKit can reject a file outside the render directory
+            // before the navigation delegate receives the user's click.
+            let controller = webView.configuration.userContentController
+            controller.add(WeakScriptMessageHandler(self), contentWorld: .defaultClient, name: "localDocument")
+            controller.addUserScript(WKUserScript(source: """
+                document.addEventListener('click', event => {
+                    if (!event.isTrusted || event.defaultPrevented) return;
+                    const link = event.target.closest?.('a[href]');
+                    if (!link || link.protocol !== 'file:' || link.host || link.getAttribute('href').startsWith('#')) return;
+                    const extension = link.pathname.split('.').pop().toLowerCase();
+                    if (!\(MarkdownDocument.supportedDocumentExtensions).includes(extension)) return;
+                    event.preventDefault();
+                    webkit.messageHandlers.localDocument.postMessage(link.href);
+                });
+                """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        }
         configureLayout()
         if options.snapshotPath == nil {
             window.setFrameAutosaveName(frameAutosaveName)
@@ -247,6 +264,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
 
     private func unregisterScriptMessageHandlers() {
         Self.scriptHandlerNames.forEach { webView.configuration.userContentController.removeScriptMessageHandler(forName: $0) }
+        if AppBundle.isStoreBuild {
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: "localDocument", contentWorld: .defaultClient)
+        }
     }
 
     override func showWindow(_ sender: Any?) {
@@ -1217,7 +1237,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         panel.prompt = "Allow Read Access"
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, !self.isTornDown, self.loadState.navigation == navigation else { return }
-            guard FileManager.default.isReadableFile(atPath: url.standardizedFileURL.path) else {
+            // Fetching the chosen URL consumes the sandbox extension from Powerbox.
+            guard let selection = panel.url?.standardizedFileURL,
+                  url.standardizedFileURL.pathComponents.starts(with: selection.pathComponents),
+                  FileManager.default.isReadableFile(atPath: url.standardizedFileURL.path) else {
                 let alert = NSAlert()
                 alert.messageText = "The linked document is still unavailable."
                 alert.informativeText = "Use File → Open to select the file or its enclosing folder."
@@ -1253,6 +1276,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "localDocument" {
+            guard AppBundle.isStoreBuild, !isTornDown, message.frameInfo.isMainFrame,
+                  let href = message.body as? String, let url = URL(string: href),
+                  url.isFileURL, (url.host ?? "").isEmpty, MarkdownDocument.isSupported(url: url) else { return }
+            if let currentURL, let fragment = MarkdownLinkRouting.internalFragment(in: url, currentDocument: currentURL) {
+                scrollToFragment(fragment, updateHistory: true)
+            } else {
+                openLinkedDocument(url)
+            }
+            return
+        }
         if message.name == "documentReady" {
             if message.frameInfo.isMainFrame, let generation = message.body as? Int {
                 documentContentReady(generation: generation)
