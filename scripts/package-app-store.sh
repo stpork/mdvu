@@ -4,20 +4,25 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${APP_STORE_IDENTITY:?Set the Apple Distribution certificate fingerprint}"
 : "${APP_STORE_INSTALLER:?Set the Mac Installer Distribution certificate fingerprint}"
-version=$(tr -d '[:space:]' < version.txt)
 build=${APP_STORE_BUILD:-1}
 [[ "$build" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid build number" >&2; exit 1; }
 out="$PWD/dist/app-store"
 mkdir -p "$out"
-# SwiftPM and the universal linker share intermediates in this checkout.
+# Serialize publication to this checkout's Store output directory.
 lock="$out/.packaging"
 mkdir "$lock" || { echo "Another Store build holds $lock." >&2; exit 1; }
 trap 'rmdir "$lock"' EXIT
 stage=$(mktemp -d "$out/.stage.XXXXXX")
 trap 'rm -rf "$stage"; rmdir "$lock"' EXIT
-app="$stage/mdvu.app"
+# The ordinary Universal build writes SwiftPM, Cargo and lipo outputs under
+# its project root. Give this invocation a private root, including its inputs.
+mkdir "$stage/mdvu"
+cp -R Makefile Package.swift Cargo.toml Cargo.lock version.txt src assets scripts packaging tests "$stage/mdvu/"
+cd "$stage/mdvu"
+version=$(tr -d '[:space:]' < version.txt)
+app="$PWD/dist/mdvu.app"
 pkg="$stage/mdvu-$version-$build.pkg"
-make universal APP="$app"
+make universal
 
 info="$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$build" "$info"
