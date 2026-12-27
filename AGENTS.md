@@ -55,6 +55,6 @@ Omit `-FixtureFilter` for the full matrix. Use the clean Windows CI job for MSI 
 ## Before handoff
 
 - Keep build products in `.build/`, `target/` and `dist/`. Put local evidence under `test-results/`. Keep private tooling settings outside Git. Check `git diff --check` and inspect the files being committed.
-- Use `feature/*` for work that needs push CI. Target `develop` for routine PRs. Before merging an MDVu or website PR, verify CI and a completed CodeRabbit review on its **current head SHA**. Pending, canceled, skipped and earlier-commit reviews do not qualify. Recheck after each push.
+- Use `feature/*` for work that needs push CI. Target `develop` for routine PRs. Before merging an MDVu or website PR, verify that CI passed on its **current head SHA**. One completed CodeRabbit review of the current changes is enough. If CodeRabbit is unavailable in CI, run it locally. If the local CLI is unavailable, use the CI review alone. If both are unavailable, including due to rate limits, proceed once the required CI tests pass. Recheck after each push.
 - Report which build, platform and tests you actually ran. Distinguish timer checks, visual comparison and installer tests. Keep [README](README.md) and [architecture](ARCHITECTURE.md) consistent with shipped behavior. Historical audits describe their recorded commits.
 - Release work is separate. Follow [the release procedure](ARCHITECTURE.md#publishing-a-release) when requested. The [website](https://github.com/stpork/stpork.github.io) has its own checkout, instructions and CI.
