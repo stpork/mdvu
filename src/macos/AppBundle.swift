@@ -3,6 +3,8 @@ import Foundation
 // A command installed in ~/.local/bin can point into the app. Foundation's main
 // bundle then describes the symlink location, so resolve the real app once.
 enum AppBundle {
+    static let isStoreBuild = main.object(forInfoDictionaryKey: "MDVuStoreBuild") as? Bool == true
+
     // Import once, leaving the old installation's preferences intact.
     static func importLayoutPreferences(_ defaults: UserDefaults = .standard,
                                         from previous: String = "com.mdvu.viewer") {

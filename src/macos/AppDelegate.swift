@@ -93,6 +93,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert(); alert.messageText = "mdvu"; alert.informativeText = message; alert.runModal()
     }
 
+    @MainActor @objc func showPrivacyPolicy(_ sender: Any?) {
+        guard let url = URL(string: "https://stpork.github.io/mdvu/privacy/") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     @MainActor @objc func showAboutPanel(_ sender: Any?) {
         AboutPanelController.shared.show()
     }
@@ -106,6 +111,10 @@ enum AppMenu {
         let appMenu = NSMenu(); app.submenu = appMenu
         let about = appMenu.addItem(withTitle: "About mdvu", action: #selector(AppDelegate.showAboutPanel(_:)), keyEquivalent: "")
         about.target = target
+        if AppBundle.isStoreBuild {
+            let privacy = appMenu.addItem(withTitle: "Privacy Policy…", action: #selector(AppDelegate.showPrivacyPolicy(_:)), keyEquivalent: "")
+            privacy.target = target
+        }
         appMenu.addItem(.separator())
         let servicesItem = appMenu.addItem(withTitle: "Services", action: nil, keyEquivalent: "")
         let services = NSMenu(title: "Services")
