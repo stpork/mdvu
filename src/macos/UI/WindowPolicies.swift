@@ -2,6 +2,16 @@ import AppKit
 import WebKit
 
 enum MarkdownLinkRouting {
+    static func imageReadRoot(baseURL: URL?, selectedFolder: URL?,
+                              canRead: (String) -> Bool = FileManager.default.isReadableFile(atPath:)) -> URL? {
+        guard let base = baseURL?.standardizedFileURL, base.isFileURL else { return nil }
+        if let root = selectedFolder?.standardizedFileURL,
+           base.pathComponents.starts(with: root.pathComponents), canRead(root.path) {
+            return root
+        }
+        return canRead(base.path) ? base : nil
+    }
+
     static func folderToRequest(for target: URL, storeBuild: Bool,
                                 canRead: (String) -> Bool = FileManager.default.isReadableFile(atPath:)) -> URL? {
         guard storeBuild, target.isFileURL, MarkdownDocument.isSupported(url: target) else { return nil }

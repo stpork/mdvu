@@ -125,6 +125,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private var isTornDown = false
     private var loadState = DocumentLoadState()
     private var currentRenderFileURL: URL?
+    private let storeImages = AppBundle.isStoreBuild ? StoreImageLoader() : nil
     private let auditScript = ProcessInfo.processInfo.environment["MDVU_UI_SCRIPT"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
     private var auditFinished = false
     private var loadedRuntimes: Set<String> = []
@@ -173,6 +174,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             webView = WKWebView(frame: .zero, configuration: config)
         }
         profiler.mark("webview.created")
+        storeImages?.install(in: webView.configuration.userContentController)
         webView.configuration.userContentController.addUserScript(WKUserScript(source: "window.__mdvuNativeDiagramTransport={post:job=>window.webkit.messageHandlers.diagramRender.postMessage(job),cancel:()=>window.webkit.messageHandlers.diagramCancel.postMessage(true)};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.configuration.userContentController.addUserScript(WKUserScript(source: """
             const generation = document.querySelector('meta[name="mdvu-generation"]')?.content;
@@ -719,6 +721,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
 
     private func loadRenderedHTML(_ html: String, baseURL: URL?) {
         guard !isTornDown, !loadState.failed else { return }
+        storeImages?.root = MarkdownLinkRouting.imageReadRoot(baseURL: baseURL, selectedFolder: vaultNavigatorView?.explicitRoot)
         if loadState.shellAvailable && !webView.isLoading {
             let generation = loadState.render
             webView.callAsyncJavaScript("""

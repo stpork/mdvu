@@ -220,7 +220,7 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private var scanOperation: Operation?
     private var flatItems: [VaultItem] = []
     private var selectedURL: URL?
-    private var explicitRoot: URL?
+    private(set) var explicitRoot: URL?
     private var openingDirectory = false
     private let modeControl = NSSegmentedControl(labels: ["Tree", "List"], trackingMode: .selectOne, target: nil, action: nil)
     private let outline = VaultOutlineView()
