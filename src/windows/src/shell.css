@@ -414,16 +414,20 @@
   background: var(--soft);
   color: var(--fg);
 }
+.about-website {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: var(--accent);
+  text-decoration: none;
+}
 .about-title {
   font-size: 25px;
   font-weight: 700;
-  color: var(--fg);
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
   margin-top: 14px;
   margin-bottom: 4px;
-}
-.about-title:hover {
-  color: var(--accent);
 }
 .about-subtitle {
   font-size: 13px;

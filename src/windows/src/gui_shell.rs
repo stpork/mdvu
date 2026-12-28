@@ -26,7 +26,9 @@ pub fn build_gui_html(
     };
     let zoom_label = ZoomPolicy::format_percentage(zoom_level);
     let safe_vault_name = escape_html(vault_name);
+    let website = "https://stpork.github.io/mdvu/";
     let safe_version = escape_html(VERSION);
+    let release_url = format!("https://github.com/stpork/mdvu/releases/tag/v{safe_version}");
 
     let toc_tree_js = include_str!("../../../assets/toc-tree.js");
     let toc_policy = include_str!("../../../assets/sidebar-policy.json").trim();
@@ -145,27 +147,29 @@ pub fn build_gui_html(
   </div>
 
   <!-- Interactive About Modal (matching macOS AboutPanel.swift) -->
-  <div id="mdvu-about-backdrop" role="dialog" aria-modal="true" aria-label="About mdvu">
+  <div id="mdvu-about-backdrop" role="dialog" aria-modal="true" aria-label="About MDVu">
     <div class="about-card">
       <button id="btn-about-close" class="about-close" title="Close (Esc)">×</button>
-      <svg width="112" height="112" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <rect x="16" y="16" width="224" height="224" rx="48" fill="#F6F8FB" stroke="#DCE3EE" stroke-width="4"/>
-        <path d="M176 16L240 80H196C184.954 80 176 71.0457 176 60V16Z" fill="#007AFF"/>
-        <text x="38" y="122" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="82" font-weight="800" fill="#102542">MD</text>
-        <rect x="40" y="142" width="128" height="10" rx="5" fill="#B8C5D6"/>
-        <rect x="40" y="162" width="112" height="10" rx="5" fill="#B8C5D6"/>
-        <rect x="40" y="182" width="96" height="10" rx="5" fill="#B8C5D6"/>
-        <rect x="40" y="202" width="68" height="10" rx="5" fill="#0088FF"/>
-        <circle cx="196" cy="196" r="34" fill="#1B3B6F"/>
-        <path d="M170 196C176 183 185 178 196 178C207 178 216 183 222 196C216 209 207 214 196 214C185 214 176 209 170 196Z" fill="#FFFFFF"/>
-        <circle cx="196" cy="196" r="10" fill="#0088FF"/>
-        <circle cx="196" cy="196" r="5" fill="#102542"/>
-        <circle cx="199" cy="193" r="2" fill="#FFFFFF"/>
-      </svg>
-      <a class="about-title" href="https://github.com/stpork/mdvu" data-external="https://github.com/stpork/mdvu" title="https://github.com/stpork/mdvu">mdvu</a>
+      <a class="about-website" href="{website}" data-external="{website}" title="{website}">
+        <svg aria-hidden="true" width="112" height="112" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect x="16" y="16" width="224" height="224" rx="48" fill="#F6F8FB" stroke="#DCE3EE" stroke-width="4"/>
+          <path d="M176 16L240 80H196C184.954 80 176 71.0457 176 60V16Z" fill="#007AFF"/>
+          <text x="38" y="122" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="82" font-weight="800" fill="#102542">MD</text>
+          <rect x="40" y="142" width="128" height="10" rx="5" fill="#B8C5D6"/>
+          <rect x="40" y="162" width="112" height="10" rx="5" fill="#B8C5D6"/>
+          <rect x="40" y="182" width="96" height="10" rx="5" fill="#B8C5D6"/>
+          <rect x="40" y="202" width="68" height="10" rx="5" fill="#0088FF"/>
+          <circle cx="196" cy="196" r="34" fill="#1B3B6F"/>
+          <path d="M170 196C176 183 185 178 196 178C207 178 216 183 222 196C216 209 207 214 196 214C185 214 176 209 170 196Z" fill="#FFFFFF"/>
+          <circle cx="196" cy="196" r="10" fill="#0088FF"/>
+          <circle cx="196" cy="196" r="5" fill="#102542"/>
+          <circle cx="199" cy="193" r="2" fill="#FFFFFF"/>
+        </svg>
+        <span class="about-title">MDVu</span>
+      </a>
       <div class="about-subtitle">Markdown and Mermaid Viewer</div>
       <div class="about-version">
-        Version: <a href="https://github.com/stpork/mdvu/releases/tag/v{safe_version}" data-external="https://github.com/stpork/mdvu/releases/tag/v{safe_version}" title="https://github.com/stpork/mdvu/releases/tag/v{safe_version}">{safe_version}</a>
+        Version: <a href="{release_url}" data-external="{release_url}" title="{release_url}">{safe_version}</a>
       </div>
       <div class="about-copy">
         Copyright © 2026 <a href="mailto:finndebear@gmail.com" data-external="mailto:finndebear@gmail.com" title="mailto:finndebear@gmail.com">Finn de Bear</a>

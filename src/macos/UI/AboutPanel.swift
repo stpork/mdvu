@@ -25,6 +25,12 @@ final class AboutWindow: NSWindow {
     }
 }
 
+private final class AboutIconButton: NSButton {
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+}
+
 final class AboutTextView: NSTextView {
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .arrow)
@@ -47,6 +53,12 @@ final class AboutTextView: NSTextView {
 @MainActor
 final class AboutPanelController: NSObject, NSTextViewDelegate {
     static let shared = AboutPanelController()
+    private static let website = URL(string: "https://stpork.github.io/mdvu/")!
+
+    @objc private func openWebsite(_ sender: NSButton) {
+        _ = urlOpener(Self.website)
+    }
+
     var urlOpener: (URL) -> Bool = { url in
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ||
            ProcessInfo.processInfo.environment["SWIFT_TESTING_ENTRY_POINT"] != nil ||
@@ -61,17 +73,16 @@ final class AboutPanelController: NSObject, NSTextViewDelegate {
     static func makeAttributedString(version: String) -> NSAttributedString {
         let mas = NSMutableAttributedString()
 
-        // 1. mdvu (clickable -> repo)
-        let repoURL = URL(string: "https://github.com/stpork/mdvu")!
         let titleStyle = NSMutableParagraphStyle()
         titleStyle.alignment = .center
         titleStyle.paragraphSpacing = 4
-        mas.append(NSAttributedString(string: "mdvu\n", attributes: [
+        mas.append(NSAttributedString(string: "MDVu\n", attributes: [
             .font: NSFont.systemFont(ofSize: 26, weight: .bold),
-            .foregroundColor: NSColor.labelColor,
-            .link: repoURL,
+            .foregroundColor: NSColor.linkColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .link: website,
             .paragraphStyle: titleStyle,
-            .toolTip: "https://github.com/stpork/mdvu"
+            .toolTip: website.absoluteString
         ]))
 
         // 2. Markdown and Mermaid Viewer
@@ -84,7 +95,6 @@ final class AboutPanelController: NSObject, NSTextViewDelegate {
             .paragraphStyle: subtitleStyle
         ]))
 
-        // 3. Version: 0.4.1 (clickable -> releases)
         let releaseURL = URL(string: "https://github.com/stpork/mdvu/releases/tag/v\(version)")!
         let versionStyle = NSMutableParagraphStyle()
         versionStyle.alignment = .center
@@ -94,7 +104,7 @@ final class AboutPanelController: NSObject, NSTextViewDelegate {
             .foregroundColor: NSColor.secondaryLabelColor,
             .link: releaseURL,
             .paragraphStyle: versionStyle,
-            .toolTip: "https://github.com/stpork/mdvu/releases/tag/v\(version)"
+            .toolTip: releaseURL.absoluteString
         ]))
         mas.append(NSAttributedString(string: "\(version)\n", attributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
@@ -102,7 +112,7 @@ final class AboutPanelController: NSObject, NSTextViewDelegate {
             .underlineStyle: NSUnderlineStyle.single.rawValue,
             .link: releaseURL,
             .paragraphStyle: versionStyle,
-            .toolTip: "https://github.com/stpork/mdvu/releases/tag/v\(version)"
+            .toolTip: releaseURL.absoluteString
         ]))
 
         // 4. Copyright © 2026 Finn de Bear (Finn de Bear clickable -> mailto)
@@ -166,7 +176,6 @@ final class AboutPanelController: NSObject, NSTextViewDelegate {
             stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -20)
         ])
 
-        let iconImageView = NSImageView()
         let icon: NSImage = {
             if let path = AppBundle.main.path(forResource: "mdvu", ofType: "icns"),
                let img = NSImage(contentsOfFile: path) {
@@ -185,15 +194,18 @@ final class AboutPanelController: NSObject, NSTextViewDelegate {
             }
             return NSWorkspace.shared.icon(forFile: AppBundle.main.bundlePath)
         }()
-        iconImageView.image = icon
-        iconImageView.imageScaling = .scaleProportionallyUpOrDown
-        iconImageView.translatesAutoresizingMaskIntoConstraints = false
+        let iconButton = AboutIconButton(image: icon, target: self, action: #selector(openWebsite(_:)))
+        iconButton.isBordered = false
+        iconButton.toolTip = Self.website.absoluteString
+        iconButton.setAccessibilityLabel("Open MDVu website")
+        iconButton.imageScaling = .scaleProportionallyUpOrDown
+        iconButton.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            iconImageView.widthAnchor.constraint(equalToConstant: 128),
-            iconImageView.heightAnchor.constraint(equalToConstant: 128)
+            iconButton.widthAnchor.constraint(equalToConstant: 128),
+            iconButton.heightAnchor.constraint(equalToConstant: 128)
         ])
-        stack.addArrangedSubview(iconImageView)
-        stack.setCustomSpacing(16, after: iconImageView)
+        stack.addArrangedSubview(iconButton)
+        stack.setCustomSpacing(16, after: iconButton)
 
         let mas = Self.makeAttributedString(version: AppBundle.version)
 
