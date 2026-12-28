@@ -416,13 +416,22 @@ impl<T: Clone + PartialEq> NavigationHistory<T> {
     }
 }
 
-/// Computes a 64-character lowercase hex cache key (256-bit) compatible with both macOS and Windows DiagramCache.
+// Keep the original 0.7.0 key layout across compatible releases. Change this
+// only for incompatible SVG, theme or sanitization changes. The manifest
+// already invalidates cached diagrams when the offline engines change.
+const SVG_CACHE_FORMAT: &str = "0.7.0";
+
+/// Pre-hash the common prefix once for every diagram and all four rounds.
 pub fn compute_diagram_cache_key(renderer: &str, theme: &str, source: &str) -> String {
+    static PREFIX: LazyLock<DefaultHasher> = LazyLock::new(|| {
+        let mut hasher = DefaultHasher::new();
+        SVG_CACHE_FORMAT.hash(&mut hasher);
+        crate::assets::RUNTIME_MANIFEST.hash(&mut hasher);
+        hasher
+    });
     let mut out = String::with_capacity(64);
     for round in 0u64..4u64 {
-        let mut hasher = DefaultHasher::new();
-        crate::VERSION.hash(&mut hasher);
-        crate::assets::RUNTIME_MANIFEST.hash(&mut hasher);
+        let mut hasher = PREFIX.clone();
         round.hash(&mut hasher);
         renderer.hash(&mut hasher);
         theme.hash(&mut hasher);
@@ -789,6 +798,33 @@ mod tests {
         let key = compute_diagram_cache_key("mermaid", "light", "graph TD\nA-->B");
         assert_eq!(key.len(), 64);
         assert!(DiagramCache::is_valid_key(&key));
+    }
+
+    #[test]
+    fn compatible_releases_keep_the_original_svg_keys() {
+        let source = "graph TD\nA-->B";
+        let original_key = |format: &str, manifest: &str| {
+            let mut out = String::new();
+            for round in 0..4u64 {
+                use std::fmt::Write;
+                let mut h = DefaultHasher::new();
+                format.hash(&mut h);
+                manifest.hash(&mut h);
+                round.hash(&mut h);
+                "mermaid".hash(&mut h);
+                "light".hash(&mut h);
+                source.hash(&mut h);
+                write!(&mut out, "{:016x}", h.finish()).unwrap();
+            }
+            out
+        };
+        let manifest = crate::assets::RUNTIME_MANIFEST;
+        let key = compute_diagram_cache_key("mermaid", "light", source);
+        assert_eq!(key, original_key("0.7.0", manifest));
+        assert_ne!(key, original_key("next-format", manifest));
+        assert_ne!(key, original_key("0.7.0", "changed-manifest"));
+        assert_ne!(key, compute_diagram_cache_key("mermaid", "dark", source));
+        assert_ne!(key, compute_diagram_cache_key("plantuml", "light", source));
     }
 
     #[test]

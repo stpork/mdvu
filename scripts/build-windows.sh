@@ -39,9 +39,9 @@ if [ "$TARGET" = "x86_64-pc-windows-msvc" ]; then
     export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+crt-static"
 fi
 if [ "$TARGET" = "x86_64-pc-windows-msvc" ] && command -v cargo-xwin >/dev/null 2>&1; then
-    cargo xwin build --locked --release -p mdvu-windows --bin mdvu --target "$TARGET"
+    cargo xwin build --locked --release --config scripts/windows-release.toml -p mdvu-windows --bin mdvu --target "$TARGET"
 else
-    cargo build --locked --release -p mdvu-windows --bin mdvu --target "$TARGET"
+    cargo build --locked --release --config scripts/windows-release.toml -p mdvu-windows --bin mdvu --target "$TARGET"
 fi
 
 DIST_DIR="$ROOT/dist/windows"

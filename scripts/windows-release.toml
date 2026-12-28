@@ -1,0 +1,10 @@
+# Use the same package overrides for native and cross-compiled Windows releases.
+[profile.release.package]
+regex = { opt-level = "s" }
+regex-automata = { opt-level = "s" }
+regex-syntax = { opt-level = "s" }
+clap_builder = { opt-level = "z" }
+tao = { opt-level = "s" }
+wry = { opt-level = "s" }
+notify = { opt-level = "s" }
+rfd = { opt-level = "s" }

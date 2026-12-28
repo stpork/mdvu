@@ -15,7 +15,7 @@ if ($Target -notin @('x86_64-pc-windows-msvc', 'x86_64-pc-windows-gnu')) {
 }
 $DynamicLoader = $Target -eq 'x86_64-pc-windows-gnu'
 $BuildArgs = @('build', '--locked', '--target', $Target, '--message-format=json-render-diagnostics', '-p', 'mdvu-windows', '--bin', 'mdvu')
-if ($Configuration -eq "release") { $BuildArgs += '--release' }
+if ($Configuration -eq "release") { $BuildArgs += @('--release', '--config', 'scripts/windows-release.toml') }
 $PreviousErrorAction = $ErrorActionPreference
 $PreviousFlags = $env:RUSTFLAGS
 try {

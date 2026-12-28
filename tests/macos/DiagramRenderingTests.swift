@@ -4,6 +4,35 @@ import WebKit
 @testable import mdvu
 
 @MainActor struct DiagramRenderingTests {
+    @Test func onlyLeadingUncachedDiagramsPrepareTheRenderer() {
+        let pending = #"<figure class="diagram diagram-pending" data-renderer="mermaid">"#
+        let cached = pending.replacingOccurrences(of: "diagram-pending", with: "diagram-rendered")
+        #expect(DiagramRenderingService.leadingRenderer(in: "<p>text</p>") == nil)
+        #expect(DiagramRenderingService.leadingRenderer(in: cached) == nil)
+        #expect(DiagramRenderingService.leadingRenderer(in: cached + pending) == "mermaid")
+        #expect(DiagramRenderingService.leadingRenderer(in: pending.replacingOccurrences(of: "mermaid", with: "plantuml")) == "plantuml")
+        #expect(DiagramRenderingService.leadingRenderer(in: String(repeating: "文", count: 800) + pending) == nil)
+    }
+
+    @Test func unusedPreparedRendererExpires() async throws {
+        let service = DiagramRenderingService(idleDelay: 0.05)
+        service.prepare("mermaid")
+        #expect(service.hasRenderer)
+        for _ in 0..<100 where service.hasRenderer { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(!service.hasRenderer)
+    }
+
+    @Test func aDifferentFirstJobUsesItsOwnEngine() async throws {
+        let service = DiagramRenderingService(idleDelay: 0.05), owner = UUID()
+        defer { service.cancel(owner: owner) }
+        service.prepare("plantuml")
+        var reply: [String: Any]?
+        service.submit(owner: owner, request: ["id": "first", "renderer": "mermaid", "source": "graph TD; A-->B"]) { reply = $0 }
+        for _ in 0..<400 where reply == nil { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(reply?["error"] == nil)
+        #expect((reply?["svg"] as? String)?.contains("<svg") == true)
+    }
+
     @Test func diagramVisibilityUsesIntersectionSnapshotAndBatchesRetentionGeometry() async throws {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(WKUserScript(source: """

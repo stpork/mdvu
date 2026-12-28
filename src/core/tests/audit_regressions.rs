@@ -561,6 +561,26 @@ fn display_math_classification_tracks_newlines_after_previous_pairs() {
 }
 
 #[test]
+fn tilde_fences_preserve_literal_text_and_nearby_markup() {
+    let doc = body("~~~text\nx~2~\n~~~\n\n~~old~~ and H~2~O and {++new++}");
+    assert!(doc.body.contains("x~2~"));
+    assert!(doc.body.contains("<del>old</del>"));
+    assert!(doc.body.contains("H<sub>2</sub>O"));
+    assert!(doc.body.contains(r#"<ins class="critic-add">new</ins>"#));
+    let url = body("See https://example.org/a~~b~~c");
+    assert!(url.body.contains(r#"href="https://example.org/a~~b~~c""#));
+}
+
+#[test]
+fn admonition_prefilter_distinguishes_inline_tokens_and_indented_openers() {
+    let doc = body("inline :::note\n\n    :::note\n\n   :::note[Title]\r\nBody\r\n:::\r\n");
+    assert_eq!(doc.body.matches("<aside").count(), 1);
+    assert!(doc.body.contains("Title"));
+    assert!(doc.body.contains("inline :::note"));
+    assert!(doc.body.contains("<code>:::note"));
+}
+
+#[test]
 fn indented_code_does_not_extend_a_colon_admonition() {
     for indent in ["    ", "\t"] {
         let doc = body(&format!(

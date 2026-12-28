@@ -125,6 +125,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private var isTornDown = false
     private var loadState = DocumentLoadState()
     private var currentRenderFileURL: URL?
+    private var leadingRenderer: String?
     private let storeImages = AppBundle.isStoreBuild ? StoreImageLoader() : nil
     private let auditScript = ProcessInfo.processInfo.environment["MDVU_UI_SCRIPT"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
     private var auditFinished = false
@@ -686,6 +687,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                     let html = HTMLDocument.make(body: rendered.body, title: rendered.title ?? url.lastPathComponent, theme: theme, fullWidth: fullWidth, baseURL: url.deletingLastPathComponent(), generation: generation)
                     self.isRestoringDocumentZoom = true
                     self.pendingScrollRatio = scrollRatio
+                    self.leadingRenderer = scrollRatio == 0 ? DiagramRenderingService.leadingRenderer(in: rendered.body) : nil
                     self.profiler.mark("markdown.ready")
                     self.loadRenderedHTML(html, baseURL: url.deletingLastPathComponent())
                     self.profiler.mark("html.loaded")
@@ -718,11 +720,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                 guard !operation.isCancelled else { return }
                 let html = HTMLDocument.make(body: rendered.body, title: rendered.title ?? url.lastPathComponent, theme: theme, fullWidth: fullWidth, baseURL: url.deletingLastPathComponent(), generation: generation)
                 let renderedDialect = rendered.dialect
+                let leadingRenderer = scrollRatio == 0 ? DiagramRenderingService.leadingRenderer(in: rendered.body) : nil
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.loadState.accepts(generation) else { return }
                     self.currentDialect = renderedDialect
                     self.isRestoringDocumentZoom = true
                     self.pendingScrollRatio = scrollRatio
+                    self.leadingRenderer = leadingRenderer
                     self.profiler.mark("markdown.ready")
                     self.loadRenderedHTML(html, baseURL: url.deletingLastPathComponent())
                     self.profiler.mark("html.loaded")
@@ -1087,6 +1091,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private func documentContentReady(generation: Int) {
         guard !isTornDown, loadState.finish(generation) else { return }
         profiler.mark("webview.firstContent")
+        if let leadingRenderer {
+            self.leadingRenderer = nil
+            DiagramRenderingService.shared.prepare(leadingRenderer)
+        }
         if abs(webView.pageZoom - targetPageZoom) > 0.001 {
             webView.pageZoom = targetPageZoom
         }

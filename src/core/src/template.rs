@@ -1,4 +1,4 @@
-use crate::assets::{get_katex_js, get_mermaid_source, get_plantuml_js, APP_JS, MARKDOWN_CSS};
+use crate::assets::{get_katex_js, get_mermaid_source, get_plantuml_js};
 use crate::parser::escape_html;
 
 #[allow(clippy::too_many_arguments)] // Preserve the public rendering API.
@@ -63,10 +63,21 @@ impl PageOptions<'_> {
         let plantuml = embed_plantuml.then(get_plantuml_js).transpose()?;
         let policy =
             include_str!("../../../assets/document-policy.html").replace("__NONCE__", &nonce);
+        #[cfg(not(feature = "bundle-assets"))]
+        let (app_js, markdown_css) = (crate::assets::APP_JS, crate::assets::MARKDOWN_CSS);
+        #[cfg(feature = "bundle-assets")]
+        let (app_js, markdown_css) = (
+            crate::assets::get_app_js_c_str()
+                .and_then(|text| text.to_str().ok())
+                .ok_or("Missing or invalid app.js")?,
+            crate::assets::get_markdown_css_c_str()
+                .and_then(|text| text.to_str().ok())
+                .ok_or("Missing or invalid markdown.css")?,
+        );
         let mut out = String::with_capacity(
             body.len()
-                + APP_JS.len()
-                + MARKDOWN_CSS.len()
+                + app_js.len()
+                + markdown_css.len()
                 + 2048
                 + katex.map_or(0, str::len)
                 + mermaid.map_or(0, |s| s.len() + s.len() / 8)
@@ -82,8 +93,8 @@ impl PageOptions<'_> {
     {base_tag}
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>{escaped_title}</title>
-    <style>{MARKDOWN_CSS}</style>
-    <script nonce="{nonce}">{APP_JS}</script>
+    <style>{markdown_css}</style>
+    <script nonce="{nonce}">{app_js}</script>
 </head>
 <body>
     <article>{body}</article>

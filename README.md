@@ -361,7 +361,7 @@ Browse the [verified diagram gallery](https://stpork.github.io/mdvu/diagrams/) f
   * Native builds generate diagrams in a separate renderer and attach SVGs near the reading viewport. The renderer is released after inactivity; a bounded queue and cache limit retained work.
 * **On-demand loading**: MDVu decompresses each Brotli engine only when needed. Mermaid and ZenUML share a runtime, as do PlantUML and Graphviz. KaTeX loads separately for math.
 * **Runtime-aware SVG Disk Cache**:
-  * SVGs are cached to `~/Library/Caches/mdvu/diagrams` on macOS and `%LOCALAPPDATA%\mdvu\Caches\diagrams` on Windows; `MDVU_CACHE_DIR` overrides the directory. Keys cover renderer, source, theme, app version and the locked runtime manifest.
+  * MDVu stores SVGs in `~/Library/Caches/mdvu/diagrams` on macOS and `%LOCALAPPDATA%\mdvu\Caches\diagrams` on Windows. Set `MDVU_CACHE_DIR` to change the directory. Compatible app updates reuse the cache. An entry depends on the renderer, runtime manifest, source, theme and SVG format.
   * Renders once; subsequent loads reuse cached SVG and bypass diagram generation.
 
 ---
