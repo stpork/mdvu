@@ -6,6 +6,15 @@ pub static APP_JS: &str = include_str!("../../../assets/app.js");
 
 pub const RUNTIME_MANIFEST: &str = include_str!("../../../scripts/runtime-assets/manifest.json");
 
+fn runtime_metadata(name: &str) -> Option<&'static serde_json::Value> {
+    static MANIFEST: OnceLock<Option<serde_json::Value>> = OnceLock::new();
+    MANIFEST
+        .get_or_init(|| serde_json::from_str(RUNTIME_MANIFEST).ok())
+        .as_ref()?
+        .get("assets")?
+        .get(name)
+}
+
 static MARKDOWN_CSS_C: OnceLock<Option<CString>> = OnceLock::new();
 static APP_JS_C: OnceLock<Option<CString>> = OnceLock::new();
 static MERMAID_SOURCE: OnceLock<Option<CString>> = OnceLock::new();
@@ -13,17 +22,18 @@ static MERMAID_JS: OnceLock<Option<CString>> = OnceLock::new();
 static PLANTUML_JS: OnceLock<Option<CString>> = OnceLock::new();
 static KATEX_JS: OnceLock<Option<CString>> = OnceLock::new();
 
-// A macOS Universal bundle shares one copy across both CPU slices. Other builds
-// remain self-contained, including the Windows executable and cargo test tools.
+// Universal macOS packages share reader and engine assets between CPU slices.
+#[cfg(feature = "bundle-assets")]
+fn bundle_bytes(file: &str) -> Option<Vec<u8>> {
+    // macOS may report the Homebrew command symlink as the executable.
+    let executable = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let resources = executable.parent()?.parent()?.join("Resources");
+    std::fs::read(resources.join(file)).ok()
+}
+
 fn runtime_bytes(name: &str) -> Option<std::borrow::Cow<'static, [u8]>> {
     #[cfg(feature = "bundle-assets")]
-    {
-        let executable = std::env::current_exe().ok()?;
-        let resources = executable.parent()?.parent()?.join("Resources");
-        std::fs::read(resources.join(format!("{name}.br")))
-            .ok()
-            .map(std::borrow::Cow::Owned)
-    }
+    return bundle_bytes(&format!("{name}.br")).map(std::borrow::Cow::Owned);
     #[cfg(not(feature = "bundle-assets"))]
     Some(std::borrow::Cow::Borrowed(match name {
         "mermaid" => include_bytes!("../../../assets/mermaid.br"),
@@ -34,8 +44,7 @@ fn runtime_bytes(name: &str) -> Option<std::borrow::Cow<'static, [u8]>> {
 }
 
 fn runtime(name: &str) -> Option<CString> {
-    let metadata: serde_json::Value = serde_json::from_str(RUNTIME_MANIFEST).ok()?;
-    let size = metadata["assets"][name]["sourceBytes"].as_u64()?;
+    let size = runtime_metadata(name)?["sourceBytes"].as_u64()?;
     decompress_brotli(&runtime_bytes(name)?, size)
 }
 
@@ -90,13 +99,25 @@ fn decompress_brotli(bytes: &[u8], size: u64) -> Option<CString> {
 
 pub fn get_markdown_css_c_str() -> Option<&'static CStr> {
     MARKDOWN_CSS_C
-        .get_or_init(|| CString::new(MARKDOWN_CSS).ok())
+        .get_or_init(|| {
+            #[cfg(feature = "bundle-assets")]
+            let bytes = bundle_bytes("markdown.css")?;
+            #[cfg(not(feature = "bundle-assets"))]
+            let bytes = MARKDOWN_CSS;
+            CString::new(bytes).ok()
+        })
         .as_deref()
 }
 
 pub fn get_app_js_c_str() -> Option<&'static CStr> {
     APP_JS_C
-        .get_or_init(|| CString::new(APP_JS).ok())
+        .get_or_init(|| {
+            #[cfg(feature = "bundle-assets")]
+            let bytes = bundle_bytes("app.js")?;
+            #[cfg(not(feature = "bundle-assets"))]
+            let bytes = APP_JS;
+            CString::new(bytes).ok()
+        })
         .as_deref()
 }
 

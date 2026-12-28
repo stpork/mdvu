@@ -2,6 +2,26 @@ import AppKit
 import WebKit
 
 enum MarkdownLinkRouting {
+    static func imageReadRoot(baseURL: URL?, selectedFolder: URL?,
+                              canRead: (String) -> Bool = FileManager.default.isReadableFile(atPath:)) -> URL? {
+        guard let base = baseURL?.standardizedFileURL, base.isFileURL else { return nil }
+        if let root = selectedFolder?.standardizedFileURL,
+           base.pathComponents.starts(with: root.pathComponents), canRead(root.path) {
+            return root
+        }
+        return canRead(base.path) ? base : nil
+    }
+
+    static func folderToRequest(for target: URL, storeBuild: Bool,
+                                canRead: (String) -> Bool = FileManager.default.isReadableFile(atPath:)) -> URL? {
+        guard storeBuild, target.isFileURL, MarkdownDocument.isSupported(url: target) else { return nil }
+        let file = target.standardizedFileURL
+        let folder = file.deletingLastPathComponent()
+        // A missing file in an accessible folder should still use the normal reader error.
+        guard !canRead(file.path), !canRead(folder.path) else { return nil }
+        return folder
+    }
+
     static func internalFragment(in url: URL, currentDocument: URL) -> String? {
         guard let fragment = url.fragment?.removingPercentEncoding else { return nil }
         let destination = url.standardizedFileURL.path

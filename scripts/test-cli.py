@@ -324,5 +324,13 @@ class NativeCLI(unittest.TestCase):
                                 capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b'Via symlink', result.stdout)
+        document = b'# Via symlink\n\n```mermaid\ngraph TD\nA-->B\n```\n'
+        result = subprocess.run([str(link), '-', '--stdout', '--standalone'], input=document,
+                                cwd=self.root, capture_output=True, timeout=30,
+                                env=dict(os.environ, MDVU_CACHE_DIR=str(self.root/'cache')))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'__mdvuInitArticle', result.stdout)
+        self.assertIn(b'__mdvuLoadMermaid', result.stdout)
+        self.assertGreater(len(result.stdout), 1_000_000)
 
 unittest.main()

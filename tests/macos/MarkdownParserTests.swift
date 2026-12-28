@@ -342,39 +342,34 @@ struct MarkdownParserTests {
     }
 
     @MainActor
-    @Test func aboutPanelContentAndLinks() {
-        let attrString = AboutPanelController.makeAttributedString(version: "0.4.0")
+    @Test(arguments: ["0.7.0", "1.12.3"])
+    func aboutPanelContentAndLinks(version: String) {
+        let attrString = AboutPanelController.makeAttributedString(version: version)
         let plain = attrString.string
 
-        #expect(plain.contains("mdvu\n"))
+        #expect(plain.hasPrefix("MDVu\n"))
         #expect(plain.contains("Markdown and Mermaid Viewer\n"))
-        #expect(plain.contains("Version: 0.4.0\n"))
+        #expect(plain.contains("Version: \(version)\n"))
         #expect(plain.contains("Copyright © 2026 Finn de Bear"))
-        #expect(!plain.contains("(1)"))
         #expect(!plain.contains("("))
 
-        // Check links
-        var foundRepoLink = false
-        var foundReleaseLink = false
-        var foundMailLink = false
-
-        attrString.enumerateAttribute(.link, in: NSRange(location: 0, length: attrString.length), options: []) { value, range, _ in
-            guard let url = value as? URL else { return }
-            let substring = (plain as NSString).substring(with: range)
-            if url.absoluteString == "https://github.com/stpork/mdvu" && substring == "mdvu\n" {
-                foundRepoLink = true
+        let links = [
+            ("MDVu", "https://stpork.github.io/mdvu/"),
+            (version, "https://github.com/stpork/mdvu/releases/tag/v\(version)"),
+            ("Finn de Bear", "mailto:finndebear@gmail.com")
+        ]
+        for (text, destination) in links {
+            let index = (plain as NSString).range(of: text).location
+            guard index != NSNotFound else {
+                Issue.record("Missing About link: \(text)")
+                continue
             }
-            if url.absoluteString == "https://github.com/stpork/mdvu/releases/tag/v0.4.0" && substring.contains("0.4.0") {
-                foundReleaseLink = true
-            }
-            if url.absoluteString == "mailto:finndebear@gmail.com" && substring == "Finn de Bear" {
-                foundMailLink = true
-            }
+            let attributes = attrString.attributes(at: index, effectiveRange: nil)
+            #expect((attributes[.link] as? URL)?.absoluteString == destination)
+            #expect(attributes[.toolTip] as? String == destination)
+            #expect(attributes[.underlineStyle] as? Int == NSUnderlineStyle.single.rawValue)
+            #expect(attributes[.foregroundColor] as? NSColor == NSColor.linkColor)
         }
-
-        #expect(foundRepoLink)
-        #expect(foundReleaseLink)
-        #expect(foundMailLink)
 
         // Check center paragraph alignments
         attrString.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: attrString.length), options: []) { value, _, _ in
@@ -471,7 +466,7 @@ struct MarkdownParserTests {
     }
 
     @MainActor
-    @Test func aboutPanelLifecycleAndKeyboardShortcuts() {
+    @Test func aboutPanelLifecycleAndKeyboardShortcuts() throws {
         let controller = AboutPanelController.shared
         controller.show()
 
@@ -492,13 +487,17 @@ struct MarkdownParserTests {
         }
         defer { controller.urlOpener = originalOpener }
 
-        let repoURL = URL(string: "https://github.com/stpork/mdvu")!
-        let dummyTextView = NSTextView()
-        #expect(controller.textView(dummyTextView, clickedOnLink: repoURL, at: 0))
-        #expect(controller.textView(dummyTextView, clickedOnLink: "https://github.com/stpork/mdvu", at: 0))
-        #expect(!controller.textView(dummyTextView, clickedOnLink: 12345, at: 0))
-        #expect(openedURLs.count == 2)
-        #expect(openedURLs[0].absoluteString == "https://github.com/stpork/mdvu")
+        let stack = try #require(win.contentView?.subviews.compactMap { $0 as? NSStackView }.first)
+        let icon = try #require(stack.arrangedSubviews.compactMap { $0 as? NSButton }.first)
+        let website = try #require(URL(string: "https://stpork.github.io/mdvu/"))
+        #expect(icon.toolTip == website.absoluteString)
+        #expect(icon.sendAction(icon.action, to: icon.target))
+        #expect(openedURLs == [website])
+        let textView = try #require(stack.arrangedSubviews.compactMap { $0 as? NSTextView }.first)
+        #expect(controller.textView(textView, clickedOnLink: website, at: 0))
+        #expect(controller.textView(textView, clickedOnLink: website.absoluteString, at: 0))
+        #expect(!controller.textView(textView, clickedOnLink: 12345, at: 0))
+        #expect(openedURLs == [website, website, website])
 
         // Escape closes window
         let escEvent = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: win.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
@@ -524,7 +523,7 @@ struct MarkdownParserTests {
         #expect(menu.items.count >= 5) // App, File, Edit, View, Go
         let appItem = menu.items.first
         let appMenu = appItem?.submenu
-        #expect(appMenu?.items.contains(where: { $0.title == "About mdvu" }) == true)
+        #expect(appMenu?.items.contains(where: { $0.title == "About MDVu" }) == true)
 
         let viewItem = menu.items.first { $0.submenu?.title == "View" }
         let viewMenu = viewItem?.submenu

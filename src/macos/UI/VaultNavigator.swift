@@ -220,12 +220,14 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
     private var scanOperation: Operation?
     private var flatItems: [VaultItem] = []
     private var selectedURL: URL?
-    private var explicitRoot: URL?
+    private(set) var explicitRoot: URL?
     private var openingDirectory = false
     private let modeControl = NSSegmentedControl(labels: ["Tree", "List"], trackingMode: .selectOne, target: nil, action: nil)
     private let outline = VaultOutlineView()
     private let scrollView = NSScrollView()
     private let titleLabel = NSTextField(labelWithString: "")
+    private let accessHint = NSTextField(wrappingLabelWithString:
+        "Choose File → Open and select the project or vault folder to browse its files.")
 
     private(set) var rootItem: VaultItem?
     private var isProgrammaticSelection = false
@@ -291,6 +293,10 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
 
         addSubview(header)
         addSubview(scrollView)
+        accessHint.isHidden = true
+        accessHint.translatesAutoresizingMaskIntoConstraints = false
+        accessHint.textColor = .secondaryLabelColor
+        addSubview(accessHint)
         modeControl.translatesAutoresizingMaskIntoConstraints = false
         modeControl.controlSize = .small
         modeControl.selectedSegment = mode.rawValue
@@ -307,6 +313,9 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             modeControl.topAnchor.constraint(equalTo: header.bottomAnchor),
             modeControl.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             modeControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            accessHint.topAnchor.constraint(equalTo: modeControl.bottomAnchor, constant: 12),
+            accessHint.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            accessHint.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             scrollView.topAnchor.constraint(equalTo: modeControl.bottomAnchor, constant: 4),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -353,6 +362,10 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
         rootItem = VaultItem(url: url, isDirectory: true)
         titleLabel.stringValue = url.lastPathComponent
         titleLabel.toolTip = url.path
+        let needsFolder = AppBundle.isStoreBuild && !FileManager.default.isReadableFile(atPath: url.path)
+        accessHint.isHidden = !needsFolder
+        scrollView.isHidden = needsFolder
+        modeControl.isEnabled = !needsFolder
         reloadOutline()
     }
 
@@ -404,7 +417,7 @@ final class VaultNavigatorView: NSView, NSOutlineViewDataSource, NSOutlineViewDe
             explicitRoot = nil
             vaultRoot = VaultScanner.findVaultRoot(for: documentURL)
         }
-        if rootItem?.url != vaultRoot.standardizedFileURL {
+        if !accessHint.isHidden || rootItem?.url != vaultRoot.standardizedFileURL {
             replaceRoot(vaultRoot)
             if mode == .list { startScan() }
         }

@@ -2221,8 +2221,22 @@ mod tests {
         assert!(shell.contains("id=\"mdvu-navigator-sidebar\""));
         assert!(shell.contains("id=\"mdvu-about-backdrop\""));
         assert!(shell.contains("value=\"120%\""));
-        assert!(shell.contains("https://github.com/stpork/mdvu"));
-        assert!(shell.contains("mailto:finndebear@gmail.com"));
+        let website = shell
+            .split_once(r#"<a class="about-website""#)
+            .unwrap()
+            .1
+            .split_once("</a>")
+            .unwrap()
+            .0;
+        assert!(website.contains(r#"data-external="https://stpork.github.io/mdvu/""#));
+        assert!(website.contains("<svg"));
+        assert!(website.contains(">MDVu</span>"));
+        let release = format!(
+            "https://github.com/stpork/mdvu/releases/tag/v{}",
+            mdvu_core::VERSION
+        );
+        assert!(shell.contains(&format!(r#"href="{release}" data-external="{release}""#)));
+        assert!(shell.contains(r#"data-external="mailto:finndebear@gmail.com""#));
         assert!(shell.contains("shell_ready"));
         assert!(shell.contains("preserveReadingAnchor"));
         let reader = base_html

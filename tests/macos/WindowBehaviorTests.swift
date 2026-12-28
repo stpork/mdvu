@@ -4,6 +4,46 @@ import Testing
 
 @MainActor
 struct WindowBehaviorTests {
+    @Test func storeImagesCannotEscapeSelectedFolder() throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = parent.appendingPathComponent("notes")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let image = folder.appendingPathComponent("local.png")
+        let other = parent.appendingPathComponent("other.png")
+        let link = folder.appendingPathComponent("link.png")
+        let text = folder.appendingPathComponent("note.md")
+        for file in [image, other, text] { try Data([1, 2, 3]).write(to: file) }
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: other)
+        #expect(StoreImageLoader.imageData(image, in: folder) == "data:image/png;base64,AQID")
+        #expect(StoreImageLoader.imageData(other, in: folder) == nil)
+        #expect(StoreImageLoader.imageData(link, in: folder) == nil)
+        #expect(StoreImageLoader.imageData(text, in: folder) == nil)
+    }
+
+    @Test func storeImagesUseOnlyReadableFoldersContainingTheDocument() {
+        let project = URL(fileURLWithPath: "/notes/project", isDirectory: true)
+        let nested = project.appendingPathComponent("docs", isDirectory: true)
+        let sibling = URL(fileURLWithPath: "/notes/project-other", isDirectory: true)
+        let root = MarkdownLinkRouting.imageReadRoot(baseURL:selectedFolder:canRead:)
+        #expect(root(nested, project, { _ in true }) == project)
+        #expect(root(sibling, project, { _ in true }) == sibling)
+        #expect(root(nested, project, { $0 == nested.path }) == nested)
+        #expect(root(nested, nil, { _ in false }) == nil)
+        #expect(root(nil, project, { _ in true }) == nil)
+    }
+
+    @Test func storeLinksRequestAccessOnlyForAnUnreadableFolder() throws {
+        let target = try #require(URL(string: "file:///private/notes/next.md#section"))
+        let parent = target.deletingLastPathComponent().path
+        let route = MarkdownLinkRouting.folderToRequest(for:storeBuild:canRead:)
+        #expect(route(target, true, { _ in false })?.path == parent)
+        #expect(route(target, false, { _ in false }) == nil)
+        #expect(route(target, true, { $0 == target.path }) == nil)
+        #expect(route(target, true, { $0 == parent }) == nil)
+        #expect(route(target.appendingPathExtension("pdf"), true, { _ in false }) == nil)
+    }
+
     @Test func filenameOpenWaitsForTheDoubleClickInterval() async throws {
         let pending = DelayedTitlebarOpen(interval: 0.03)
         var opened = false

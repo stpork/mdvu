@@ -17,12 +17,28 @@ import WebKit
     private var ready = false
     private var loaded: Set<String> = []
     private var runtimeSource: String?
+    private var pendingRuntime: String?
     private var deadline: DispatchWorkItem?
     private let idleDelay: TimeInterval
     private let profiler = StartupProfiler()
 
     init(idleDelay: TimeInterval = 5) { self.idleDelay = idleDelay; super.init() }
     var hasRenderer: Bool { view != nil }
+
+    // Only anticipate a pending diagram near the start of the article.
+    nonisolated static func leadingRenderer(in body: String) -> String? {
+        let start = String(decoding: body.utf8.prefix(2048), as: UTF8.self)
+        guard let marker = start.range(of: #"<figure class="diagram diagram-pending" data-renderer=""#) else { return nil }
+        let tail = start[marker.upperBound...]
+        return ["mermaid", "plantuml"].first { tail.hasPrefix($0 + "\"") }
+    }
+
+    func prepare(_ renderer: String) {
+        guard view == nil else { return }
+        createRenderer()
+        decode(renderer)
+        advance() // Apply the usual idle timeout even if no job ever arrives.
+    }
 
     func submit(owner: UUID, request: [String: Any], complete: @escaping ([String: Any]) -> Void) {
         guard let id = request["id"] as? String, !id.isEmpty,
@@ -51,7 +67,7 @@ import WebKit
         view?.stopLoading()
         view?.configuration.userContentController.removeScriptMessageHandler(forName: "diagramResult")
         view?.navigationDelegate = nil
-        view = nil; ready = false; loaded.removeAll(); runtimeSource = nil
+        view = nil; ready = false; loaded.removeAll(); runtimeSource = nil; pendingRuntime = nil
     }
 
     private func advance() {
@@ -66,13 +82,20 @@ import WebKit
         let timeout = DispatchWorkItem { [weak self] in self?.finish(["error": "Diagram rendering timed out"], discardRenderer: true) }
         deadline = timeout; DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: timeout)
         if view == nil { createRenderer() }
-        guard let job = active, let web = view, let renderer = job.request["renderer"] as? String else { return }
-        if loaded.contains(renderer) { renderActive(); return }
+        guard let renderer = active?.request["renderer"] as? String else { return }
+        if loaded.contains(renderer) || pendingRuntime == renderer { renderActive(); return }
+        decode(renderer)
+    }
+
+    private func decode(_ renderer: String) {
+        guard let web = view else { return }
+        pendingRuntime = renderer
+        runtimeSource = nil
         // Decode while WebKit starts, never on the reading/UI thread.
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let source = renderer == "mermaid" ? ResourceLoader.mermaidRuntime : ResourceLoader.plantumlJavaScript
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.active?.id == job.id, self.view === web else { return }
+                guard let self, self.pendingRuntime == renderer, self.view === web else { return }
                 self.profiler.mark("diagram.decompressed")
                 self.runtimeSource = source
                 self.renderActive()
@@ -101,7 +124,7 @@ import WebKit
         guard ready, let job = active, let web = view, let renderer = job.request["renderer"] as? String else { return }
         guard loaded.contains(renderer) || runtimeSource != nil else { return }
         let source = runtimeSource ?? ""
-        runtimeSource = nil
+        runtimeSource = nil; pendingRuntime = nil
         loaded.insert(renderer)
         guard let data = try? JSONSerialization.data(withJSONObject: job.request),
               let json = String(data: data, encoding: .utf8) else { finish(["error": "Invalid diagram request"]); return }

@@ -61,7 +61,7 @@ switch ($Command) {
     }
     "release" {
         Write-Host "==> Building optimized release binaries..." -ForegroundColor Cyan
-        cargo build --release -p mdvu-windows --bin mdvu
+        cargo build --release --config scripts/windows-release.toml -p mdvu-windows --bin mdvu
         exit $LASTEXITCODE
     }
     "clean" {

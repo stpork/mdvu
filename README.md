@@ -154,6 +154,10 @@ cargo build --release -p mdvu-windows --bin mdvu
 
 ### 4. macOS Manual Installation
 
+For unattended CLI jobs, install the Developer ID build from GitHub Releases or Homebrew and point the shell link at that copy. The Mac App Store build runs in App Sandbox with read-only access to user-selected files. Command-line paths alone cannot grant access to external inputs or output destinations. Check the link target if you change installation channels.
+
+In the Mac App Store build, choose **File → Open** and select the project or vault folder to browse neighboring files and load relative resources. Opening a single note grants access only to that note. MDVu can ask for folder access when you follow a link to another document.
+
 1. Download the `.dmg` or `.zip` from [Releases](https://github.com/stpork/mdvu/releases).
 2. Move `mdvu.app` into `/Applications` (or `~/Applications`).
 3. If macOS says it cannot verify the developer, follow [If macOS blocks MDVu](#if-macos-blocks-mdvu).
@@ -357,7 +361,7 @@ Browse the [verified diagram gallery](https://stpork.github.io/mdvu/diagrams/) f
   * Native builds generate diagrams in a separate renderer and attach SVGs near the reading viewport. The renderer is released after inactivity; a bounded queue and cache limit retained work.
 * **On-demand loading**: MDVu decompresses each Brotli engine only when needed. Mermaid and ZenUML share a runtime, as do PlantUML and Graphviz. KaTeX loads separately for math.
 * **Runtime-aware SVG Disk Cache**:
-  * SVGs are cached to `~/Library/Caches/mdvu/diagrams` on macOS and `%LOCALAPPDATA%\mdvu\Caches\diagrams` on Windows; `MDVU_CACHE_DIR` overrides the directory. Keys cover renderer, source, theme, app version and the locked runtime manifest.
+  * MDVu stores SVGs in `~/Library/Caches/mdvu/diagrams` on macOS and `%LOCALAPPDATA%\mdvu\Caches\diagrams` on Windows. Set `MDVU_CACHE_DIR` to change the directory. Compatible app updates reuse the cache. An entry depends on the renderer, runtime manifest, source, theme and SVG format.
   * Renders once; subsequent loads reuse cached SVG and bypass diagram generation.
 
 ---

@@ -125,6 +125,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private var isTornDown = false
     private var loadState = DocumentLoadState()
     private var currentRenderFileURL: URL?
+    private var leadingRenderer: String?
+    private let storeImages = AppBundle.isStoreBuild ? StoreImageLoader() : nil
     private let auditScript = ProcessInfo.processInfo.environment["MDVU_UI_SCRIPT"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
     private var auditFinished = false
     private var loadedRuntimes: Set<String> = []
@@ -173,6 +175,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             webView = WKWebView(frame: .zero, configuration: config)
         }
         profiler.mark("webview.created")
+        storeImages?.install(in: webView.configuration.userContentController)
         webView.configuration.userContentController.addUserScript(WKUserScript(source: "window.__mdvuNativeDiagramTransport={post:job=>window.webkit.messageHandlers.diagramRender.postMessage(job),cancel:()=>window.webkit.messageHandlers.diagramCancel.postMessage(true)};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.configuration.userContentController.addUserScript(WKUserScript(source: """
             const generation = document.querySelector('meta[name="mdvu-generation"]')?.content;
@@ -198,6 +201,23 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
         webView.navigationDelegate = self
         Self.scriptHandlerNames.forEach { webView.configuration.userContentController.add(WeakScriptMessageHandler(self), name: $0) }
+        if AppBundle.isStoreBuild {
+            // Sandboxed WebKit can reject a file outside the render directory
+            // before the navigation delegate receives the user's click.
+            let controller = webView.configuration.userContentController
+            controller.add(WeakScriptMessageHandler(self), contentWorld: .defaultClient, name: "localDocument")
+            controller.addUserScript(WKUserScript(source: """
+                document.addEventListener('click', event => {
+                    if (!event.isTrusted || event.defaultPrevented) return;
+                    const link = event.target.closest?.('a[href]');
+                    if (!link || link.protocol !== 'file:' || link.host || link.getAttribute('href').startsWith('#')) return;
+                    const extension = link.pathname.split('.').pop().toLowerCase();
+                    if (!\(MarkdownDocument.supportedDocumentExtensions).includes(extension)) return;
+                    event.preventDefault();
+                    webkit.messageHandlers.localDocument.postMessage(link.href);
+                });
+                """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+        }
         configureLayout()
         if options.snapshotPath == nil {
             window.setFrameAutosaveName(frameAutosaveName)
@@ -245,6 +265,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
 
     private func unregisterScriptMessageHandlers() {
         Self.scriptHandlerNames.forEach { webView.configuration.userContentController.removeScriptMessageHandler(forName: $0) }
+        if AppBundle.isStoreBuild {
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: "localDocument", contentWorld: .defaultClient)
+        }
     }
 
     override func showWindow(_ sender: Any?) {
@@ -664,6 +687,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                     let html = HTMLDocument.make(body: rendered.body, title: rendered.title ?? url.lastPathComponent, theme: theme, fullWidth: fullWidth, baseURL: url.deletingLastPathComponent(), generation: generation)
                     self.isRestoringDocumentZoom = true
                     self.pendingScrollRatio = scrollRatio
+                    self.leadingRenderer = scrollRatio == 0 ? DiagramRenderingService.leadingRenderer(in: rendered.body) : nil
                     self.profiler.mark("markdown.ready")
                     self.loadRenderedHTML(html, baseURL: url.deletingLastPathComponent())
                     self.profiler.mark("html.loaded")
@@ -696,11 +720,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
                 guard !operation.isCancelled else { return }
                 let html = HTMLDocument.make(body: rendered.body, title: rendered.title ?? url.lastPathComponent, theme: theme, fullWidth: fullWidth, baseURL: url.deletingLastPathComponent(), generation: generation)
                 let renderedDialect = rendered.dialect
+                let leadingRenderer = scrollRatio == 0 ? DiagramRenderingService.leadingRenderer(in: rendered.body) : nil
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.loadState.accepts(generation) else { return }
                     self.currentDialect = renderedDialect
                     self.isRestoringDocumentZoom = true
                     self.pendingScrollRatio = scrollRatio
+                    self.leadingRenderer = leadingRenderer
                     self.profiler.mark("markdown.ready")
                     self.loadRenderedHTML(html, baseURL: url.deletingLastPathComponent())
                     self.profiler.mark("html.loaded")
@@ -719,6 +745,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
 
     private func loadRenderedHTML(_ html: String, baseURL: URL?) {
         guard !isTornDown, !loadState.failed else { return }
+        storeImages?.root = MarkdownLinkRouting.imageReadRoot(baseURL: baseURL, selectedFolder: vaultNavigatorView?.explicitRoot)
         if loadState.shellAvailable && !webView.isLoading {
             let generation = loadState.render
             webView.callAsyncJavaScript("""
@@ -1064,6 +1091,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private func documentContentReady(generation: Int) {
         guard !isTornDown, loadState.finish(generation) else { return }
         profiler.mark("webview.firstContent")
+        if let leadingRenderer {
+            self.leadingRenderer = nil
+            DiagramRenderingService.shared.prepare(leadingRenderer)
+        }
         if abs(webView.pageZoom - targetPageZoom) > 0.001 {
             webView.pageZoom = targetPageZoom
         }
@@ -1198,6 +1229,36 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         openDocument(currentURL, preserveScroll: true)
     }
 
+    private func openLinkedDocument(_ url: URL) {
+        guard let folder = MarkdownLinkRouting.folderToRequest(for: url, storeBuild: AppBundle.isStoreBuild) else {
+            openDocument(url)
+            return
+        }
+        guard let window, window.attachedSheet == nil else { return }
+        let navigation = loadState.navigation
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = false
+        panel.directoryURL = folder
+        panel.message = "Select the folder containing \(url.lastPathComponent) to open the linked document."
+        panel.prompt = "Allow Read Access"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, !self.isTornDown, self.loadState.navigation == navigation else { return }
+            // Fetching the chosen URL consumes the sandbox extension from Powerbox.
+            guard let selection = panel.url?.standardizedFileURL,
+                  url.standardizedFileURL.pathComponents.starts(with: selection.pathComponents),
+                  FileManager.default.isReadableFile(atPath: url.standardizedFileURL.path) else {
+                let alert = NSAlert()
+                alert.messageText = "The linked document is still unavailable."
+                alert.informativeText = "Use File → Open to select the file or its enclosing folder."
+                alert.beginSheetModal(for: window)
+                return
+            }
+            self.openDocument(url)
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if navigationAction.targetFrame?.isMainFrame == false, url.absoluteString == "about:srcdoc" {
@@ -1213,7 +1274,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             scrollToFragment(fragment, updateHistory: true); decisionHandler(.cancel); return
         }
         if url.isFileURL, MarkdownDocument.isSupported(url: url) {
-            openDocument(url); decisionHandler(.cancel)
+            decisionHandler(.cancel)
+            openLinkedDocument(url)
             return
         }
         if url.scheme == "file" { NSWorkspace.shared.open(url); decisionHandler(.cancel); return }
@@ -1222,6 +1284,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "localDocument" {
+            guard AppBundle.isStoreBuild, !isTornDown, message.frameInfo.isMainFrame,
+                  let href = message.body as? String, let url = URL(string: href),
+                  url.isFileURL, (url.host ?? "").isEmpty, MarkdownDocument.isSupported(url: url) else { return }
+            if let currentURL, let fragment = MarkdownLinkRouting.internalFragment(in: url, currentDocument: currentURL) {
+                scrollToFragment(fragment, updateHistory: true)
+            } else {
+                openLinkedDocument(url)
+            }
+            return
+        }
         if message.name == "documentReady" {
             if message.frameInfo.isMainFrame, let generation = message.body as? Int {
                 documentContentReady(generation: generation)

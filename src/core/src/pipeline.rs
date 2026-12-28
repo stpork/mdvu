@@ -278,7 +278,10 @@ impl CodeFenceScanner {
         // An insertion can contain a complete link. Keep destination and label
         // protected, but replace paired delimiters on either side of the link.
         let mut additions = Vec::new();
-        if !math && source.contains("{++") && source.contains("](") {
+        if !math
+            && FastScan::contains_token(source, "{++")
+            && FastScan::contains_token(source, "](")
+        {
             for pair in CRITIC_ADD_RE.find_iter(source) {
                 let first = ranges.partition_point(|r| r.end <= pair.start());
                 let end = ranges.partition_point(|r| r.start < pair.end());
@@ -296,7 +299,9 @@ impl CodeFenceScanner {
         // A bare URL is otherwise parsed as strike/subscript when the path
         // contains tildes. Leave existing links, literal code and definitions alone.
         let mut urls = Vec::new();
-        if source.contains("://") && source.contains(['~', '^', '$']) {
+        if FastScan::contains_token(source, "://")
+            && memchr::memchr3(b'~', b'^', b'$', source.as_bytes()).is_some()
+        {
             let finder = linkify::LinkFinder::new();
             for link in finder.links(source) {
                 if !link.as_str().contains(['~', '^', '$']) || !link.as_str().contains("://") {
@@ -307,8 +312,10 @@ impl CodeFenceScanner {
                     urls.push(link.start()..link.end());
                 }
             }
-            ranges.extend(urls.iter().cloned());
-            ranges.sort_unstable_by_key(|r| r.start);
+            if !urls.is_empty() {
+                ranges.extend(urls.iter().cloned());
+                ranges.sort_unstable_by_key(|r| r.start);
+            }
         }
         let mut urls = urls.into_iter().peekable();
         let mut additions = additions.into_iter().peekable();
@@ -451,11 +458,12 @@ impl MarkdownPipeline {
     }
 
     fn preprocess_extensions(source: &str, dialect: MarkdownDialect) -> Cow<'_, str> {
-        let wiki = dialect == MarkdownDialect::Obsidian && source.contains("[[");
-        let toc = source.contains("[TOC]") || source.contains("[[_TOC_]]");
+        let wiki = dialect == MarkdownDialect::Obsidian && FastScan::contains_token(source, "[[");
+        let toc = FastScan::contains_token(source, "[TOC]")
+            || FastScan::contains_token(source, "[[_TOC_]]");
         let inline = Self::has_critic_markup(source)
-            || FastScan::count_ascii(source, b'~', 2)
-            || FastScan::count_ascii(source, b'^', 2);
+            || FastScan::count_ascii(source, b'^', 2)
+            || Self::needs_tilde_scan(source);
         if !wiki && !toc && !inline {
             return Cow::Borrowed(source);
         }
@@ -488,11 +496,40 @@ impl MarkdownPipeline {
         })
     }
 
+    // Runs of tildes are code fences or strikethrough, never a subscript
+    // delimiter. Bare URLs still need protection from strikethrough.
+    fn needs_tilde_scan(source: &str) -> bool {
+        let bytes = source.as_bytes();
+        let mut positions = memchr::memchr_iter(b'~', bytes);
+        let Some(first) = positions.next() else {
+            return false;
+        };
+        let Some(second) = positions.next() else {
+            return false;
+        };
+        second != first + 1
+            || positions.any(|i| bytes[i - 1] != b'~' && bytes.get(i + 1) != Some(&b'~'))
+            || FastScan::contains_token(source, "://")
+    }
+
     fn preprocess_admonitions(source: &str) -> Cow<'_, str> {
-        if !FastScan::contains_token(source, "!!!")
-            && !FastScan::contains_token(source, "???")
-            && !FastScan::contains_token(source, ":::")
-        {
+        // Check a possible opener at its byte offset. A stray ::: inside a
+        // large code block should not require splitting the entire file.
+        let bytes = source.as_bytes();
+        let has_opener = ["!!!", "???", ":::"].iter().any(|token| {
+            memchr::memmem::find_iter(bytes, token.as_bytes()).any(|pos| {
+                let mut start = pos;
+                while start > 0 && pos - start < 3 && matches!(bytes[start - 1], b' ' | b'\t') {
+                    start -= 1;
+                }
+                if start > 0 && bytes[start - 1] != b'\n' {
+                    return false;
+                }
+                let line = source[start..].lines().next().unwrap_or_default();
+                MKDOCS_START_RE.is_match(line) || COLON_START_RE.is_match(line)
+            })
+        });
+        if !has_opener {
             return Cow::Borrowed(source);
         }
 
@@ -501,14 +538,6 @@ impl MarkdownPipeline {
             Plain,
             MkDocs(usize),
             Colon,
-        }
-        if !source.lines().any(|line| {
-            let candidate = line.trim_start();
-            line.len() - candidate.len() < 4
-                && candidate.starts_with(['!', '?', ':'])
-                && (MKDOCS_START_RE.is_match(line) || COLON_START_RE.is_match(line))
-        }) {
-            return Cow::Borrowed(source);
         }
         let mut protected = Parser::new(source)
             .into_offset_iter()
@@ -675,11 +704,9 @@ impl MarkdownPipeline {
     }
 
     fn has_critic_markup(source: &str) -> bool {
-        FastScan::contains_token(source, "{+")
-            || FastScan::contains_token(source, "{-")
-            || FastScan::contains_token(source, "{~")
-            || FastScan::contains_token(source, "{=")
-            || FastScan::contains_token(source, "{>")
+        let bytes = source.as_bytes();
+        memchr::memchr_iter(b'{', bytes)
+            .any(|i| matches!(bytes.get(i + 1), Some(b'+' | b'-' | b'~' | b'=' | b'>')))
     }
 
     fn preprocess_critic_markup(source: &str) -> Cow<'_, str> {

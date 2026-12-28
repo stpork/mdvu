@@ -19,7 +19,7 @@ TEST_FLAGS += -Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGIN_DIR)
 endif
 endif
 
-SWIFT_RELEASE_FLAGS := -Xswiftc -O -Xswiftc -cross-module-optimization -Xswiftc -Xfrontend -Xswiftc -disable-reflection-metadata -Xswiftc -Xfrontend -Xswiftc -disable-reflection-names -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -Xcc -O3
+SWIFT_RELEASE_FLAGS := -Xswiftc -Osize -Xswiftc -cross-module-optimization -Xswiftc -Xfrontend -Xswiftc -disable-reflection-metadata -Xswiftc -Xfrontend -Xswiftc -disable-reflection-names -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -Xcc -O3
 
 .PHONY: prepare print-release-flags all release test app package universal archive publish install benchmark update-snapshot visual-test clean rust-all rust-release rust-test windows-build
 prepare:
@@ -56,7 +56,7 @@ package:
 	strip -u -r "$(APP)/Contents/MacOS/mdvu"
 	cp -R "$(RESOURCE_BUNDLE)"/* "$(APP)/Contents/Resources/mdvu_mdvu.bundle/"
 	test ! -f "$(PROJECT_ROOT)/packaging/macos/mdvu.icns" || cp "$(PROJECT_ROOT)/packaging/macos/mdvu.icns" "$(APP)/Contents/Resources/"
-	@if [ "$(BUNDLE_ASSETS)" = 1 ]; then cp "$(PROJECT_ROOT)"/assets/*.br "$(APP)/Contents/Resources/"; fi
+	@if [ "$(BUNDLE_ASSETS)" = 1 ]; then cp "$(PROJECT_ROOT)"/assets/*.br "$(PROJECT_ROOT)/assets/app.js" "$(PROJECT_ROOT)/assets/markdown.css" "$(APP)/Contents/Resources/"; fi
 	cp "$(PROJECT_ROOT)/packaging/macos/Info.plist" "$(APP)/Contents/Info.plist"
 	cp "$(DYLIB)" "$(APP)/Contents/Frameworks/libmdvu_core.dylib"
 	strip -x "$(APP)/Contents/Frameworks/libmdvu_core.dylib"
