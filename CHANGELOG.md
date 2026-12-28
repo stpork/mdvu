@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-29
+
+### Changed
+
+- Reduce the installed size of MDVu on macOS and Windows and speed up Markdown parsing, especially in documents with large code blocks.
+- Reuse cached diagrams across compatible updates. On macOS, prepare the diagram engine as soon as the first text appears when a diagram is near the top of the document.
+- Open the project website, release notes and support email directly from the About window.
+- Refresh the one-screen example and update eight transitive Rust dependencies.
+
+### Fixed
+
+- Resolve bundled assets when the macOS command-line tool starts through a symbolic link.
+- In the sandboxed Mac build, load local images and request folder access when following links to other documents.
+
 ## [0.7.0] - 2026-12-27
 
 ### Added
