@@ -8,7 +8,7 @@ test('selection reuses the tree and reveals ancestors after 100 switches', () =>
   const events=[];
   const ancestor = {
     style:{display:'none'},parentElement:{closest:()=>null},
-    previousElementSibling:{querySelector:()=>({classList:{add:name=>events.push(name)}})}
+    previousElementSibling:{setAttribute(name, value) { this[name] = value; }, querySelector:()=>({classList:{add:name=>events.push(name)}})}
   };
   const entry = {
     classList:{add:name=>events.push(name)},
@@ -23,6 +23,38 @@ test('selection reuses the tree and reveals ancestors after 100 switches', () =>
   api.vaultFiles.set('C:/docs/a.md',entry);
   for(let i=0;i<100;i++) api.selectVaultFile('C:\\docs\\a.md');
   assert.equal(ancestor.style.display,'block');
+  assert.equal(ancestor.previousElementSibling['aria-expanded'], 'true');
   assert.equal(events.length,400);
   assert.deepEqual(events.slice(-4),['-active','active','expanded','scroll']);
+});
+
+test('folders and files use keyboard controls and a double click toggles only once', () => {
+  const folder = {
+    nextElementSibling: {style: {display: 'block'}},
+    addEventListener(type, handler) { this[type] = handler; },
+    querySelector: () => ({classList: {toggle() {}}}),
+    setAttribute(name, value) { this[name] = value; },
+  };
+  const tree = {
+    querySelector: () => null,
+    querySelectorAll: selector => selector === '.nav-folder-header' ? [folder] : [],
+  };
+  const window = {
+    __mdvuBootstrap: {items: [{is_dir:true, name:'root', children:[{name:'a.md',path:'a.md'}]}]},
+    addEventListener() {},
+  };
+  vm.runInNewContext(source, {
+    document: {getElementById: id => id === 'mdvu-nav-tree' ? tree : null},
+    window, matchMedia: () => ({addEventListener() {}}),
+  });
+  assert.match(tree.innerHTML, /<button [^>]*nav-folder-header/);
+  assert.match(tree.innerHTML, /<button [^>]*nav-file/);
+  folder.click({detail:1}); folder.click({detail:2});
+  assert.equal(folder.nextElementSibling.style.display, 'none');
+  assert.equal(folder['aria-expanded'], 'false');
+  folder.click({detail:0});
+  assert.equal(folder.nextElementSibling.style.display, 'block');
+  window.__mdvuNavMode = 'list';
+  window.__mdvuUpdateNavigator(window.__mdvuInitialVault);
+  assert.match(tree.innerHTML, /<button [^>]*nav-file/);
 });

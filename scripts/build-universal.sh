@@ -14,8 +14,8 @@ lipo -create \
 
 # Both core slices are mandatory: packaging must never silently fall back to a host-only dylib.
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
-cargo build --release -p mdvu-core --features bundle-assets --target aarch64-apple-darwin
-cargo build --release -p mdvu-core --features bundle-assets --target x86_64-apple-darwin
+cargo build --release --target-dir "$ROOT/target" -p mdvu-core --features bundle-assets --target aarch64-apple-darwin
+cargo build --release --target-dir "$ROOT/target" -p mdvu-core --features bundle-assets --target x86_64-apple-darwin
 lipo -create \
     "$ROOT/target/aarch64-apple-darwin/release/libmdvu_core.dylib" \
     "$ROOT/target/x86_64-apple-darwin/release/libmdvu_core.dylib" \

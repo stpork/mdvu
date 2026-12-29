@@ -4,10 +4,6 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const shell = fs.readFileSync('src/windows/src/shell.js', 'utf8');
-const start = shell.indexOf("  const findInput = document.getElementById('mdvu-find-input');\n  const findCount");
-const end = shell.indexOf('  // Keyboard shortcut listener in webview', start);
-assert.ok(start >= 0 && end > start);
-const source = shell.slice(start, end);
 
 function setup() {
   const handlers = {}, timers = new Map(), calls = [];
@@ -15,20 +11,25 @@ function setup() {
   const element = id => ({value: '', classList: {add() {}, remove() {}}, focus() {}, select() {}, blur() {},
     addEventListener: (type, handler) => { handlers[id + ':' + type] = handler; }});
   const elements = Object.fromEntries(['mdvu-find-input', 'mdvu-find-count', 'btn-find-next', 'btn-find-prev', 'btn-find-close'].map(id => [id, element(id)]));
-  vm.runInNewContext(source, {
-    document: {getElementById: id => elements[id]},
-    window: {__mdvuFind: {
+  const window = {__mdvuBootstrap: {}, addEventListener: (type, f) => {handlers[type] = f;},
+    __mdvuFind: {
       search: value => (calls.push(['search', value]), {count: 3, current: 1}),
       next: () => (calls.push(['next']), {count: 3, current: 2}),
       previous: () => (calls.push(['previous']), {count: 3, current: 3}),
       clear: () => calls.push(['clear']),
-    }},
+    }};
+  vm.runInNewContext(shell, {
+    document: {getElementById: id => elements[id], querySelector: () => null},
+    window, matchMedia: () => ({addEventListener() {}}), requestAnimationFrame() {},
     setTimeout: callback => { timers.set(++sequence, callback); return sequence; },
     clearTimeout: id => timers.delete(id),
   });
   return {calls, input(value) { elements['mdvu-find-input'].value = value; handlers['mdvu-find-input:input'](); },
     settle() { for (const [id, callback] of timers) { timers.delete(id); callback(); } },
     key(key, shiftKey = false) { handlers['mdvu-find-input:keydown']({key, shiftKey, preventDefault() {}}); },
+    shortcut(key) { handlers.keydown({key, ctrlKey: key === 'g', preventDefault() {}}); },
+    click(direction) { handlers['btn-find-' + direction + ':click'](); },
+    reload() { window.__mdvuUpdateDocument({preserveScroll: true}); },
     close() { handlers['btn-find-close:click'](); }};
 }
 
@@ -36,6 +37,18 @@ test('Enter and Shift+Enter navigate immediately after the debounced search', ()
   const find = setup();
   find.input('needle'); find.settle(); find.key('Enter'); find.key('Enter', true);
   assert.deepEqual(find.calls, [['search', 'needle'], ['next'], ['previous']]);
+});
+
+test('all find commands and reload consume the pending query exactly once', () => {
+  for (const action of [f => f.shortcut('F3'), f => f.shortcut('g'),
+    f => f.click('next'), f => f.click('prev'), f => f.reload()]) {
+    const find = setup();
+    find.input('old'); find.settle();
+    find.input('new'); action(find);
+    assert.deepEqual(find.calls, [['search', 'old'], ['search', 'new']]);
+    find.settle(); find.click('next'); find.click('prev');
+    assert.deepEqual(find.calls, [['search', 'old'], ['search', 'new'], ['next'], ['previous']]);
+  }
 });
 
 test('Enter flushes a pending query once; later Enter navigates', () => {

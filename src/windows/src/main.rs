@@ -283,7 +283,7 @@ fn run_headless(args: Args) -> Result<(), Box<dyn std::error::Error>> {
 
 #[derive(Debug)]
 pub enum UserEvent {
-    ShellReady,
+    ShellReady(bool),
     DiagramRequest(String),
     DiagramCancel,
     DiagramMessage(String),
@@ -429,7 +429,7 @@ impl AppState {
         if !self.accepts_generation(Some(generation)) || self.vault_root.as_deref() != Some(root) {
             return false;
         }
-        self.vault_dirty = true;
+        self.navigator_loading = false;
         self.vault_items = items;
         true
     }
@@ -589,6 +589,35 @@ fn show_folder_without_document(
         false,
     )
     .send(webview, proxy);
+}
+
+fn spawn_vault_scan(
+    state: &Arc<Mutex<AppState>>,
+    proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    generation: u64,
+    root: PathBuf,
+    open_first: bool,
+) {
+    let state = Arc::downgrade(state);
+    let proxy = proxy.clone();
+    std::thread::spawn(move || {
+        let cancelled = || {
+            state
+                .upgrade()
+                .is_none_or(|state| state.lock().unwrap().generation != generation)
+        };
+        let items = navigator::scan_directory_tree_until(&root, 6, &cancelled);
+        if cancelled() {
+            return;
+        }
+        let event = if open_first {
+            let first = navigator::first_document(&items);
+            UserEvent::FolderReady(generation, root, items, first)
+        } else {
+            UserEvent::NavigatorReady(generation, root, items)
+        };
+        let _ = proxy.send_event(event);
+    });
 }
 
 fn render_body_for_state(
@@ -801,6 +830,8 @@ fn update_webview_document(st: &mut AppState, path: &Path, preserve_scroll: bool
     } else {
         None
     };
+    // A previous generation's scan can no longer populate this navigator.
+    st.navigator_loading = scan_root.is_some();
     if let Some(sender) = &st.render_sender {
         let _ = sender.send(RenderRequest {
             generation: st.generation,
@@ -1212,8 +1243,8 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             let _ = proxy_ipc.send_event(UserEvent::SmokeResult(msg[13..].to_string()));
         } else if let Some(theme) = msg.strip_prefix("system_theme:") {
             let _ = proxy_ipc.send_event(UserEvent::SystemThemeChanged(theme == "dark"));
-        } else if msg == "shell_ready" {
-            let _ = proxy_ipc.send_event(UserEvent::ShellReady);
+        } else if let Some(theme) = msg.strip_prefix("shell_ready:") {
+            let _ = proxy_ipc.send_event(UserEvent::ShellReady(theme == "dark"));
         } else if msg == "trigger_open_file" || msg == "open" {
             let _ = proxy_ipc.send_event(UserEvent::TriggerOpenFile);
         } else if msg == "trigger_open_folder" {
@@ -1355,10 +1386,11 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(result) = diagram_worker.runtime_ready(&session, &id, source) { let _ = webview.evaluate_script(&format!("window.__mdvuDiagramResult?.({result});void 0")); }
                     #[cfg(not(windows))] let _ = (session, id, source);
                 }
-                UserEvent::ShellReady => {
+                UserEvent::ShellReady(dark) => {
                     watcher.report();
                     #[cfg(windows)] diagram_worker.cancel();
                     let mut st = state.lock().unwrap();
+                    st.system_dark = dark;
                     st.katex_injected = false;
                     st.mermaid_injected = false;
                     st.plantuml_injected = false;
@@ -1429,9 +1461,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 UserEvent::NavigatorReady(generation,root, items) => {
                     let mut st = state.lock().unwrap();
-                    st.navigator_loading = false;
-                    if generation!=st.generation || st.vault_root.as_ref() != Some(&root) { return; }
-                    st.vault_items = items;
+                    if !st.apply_folder_scan(generation, &root, items) { return; }
                     if let Ok(json) = serde_json::to_string(&st.vault_items) {
                         let _ = webview.evaluate_script(&format!("window.__mdvuUpdateNavigator?.({json});"));
                     }
@@ -1439,6 +1469,7 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::FolderReady(generation, root, items, first) => {
                     let mut st = state.lock().unwrap();
                     if !st.apply_folder_scan(generation, &root, items) { return; }
+                    st.vault_dirty = true;
                     if first.is_none() {
                         show_folder_without_document(&webview, &window, &mut st,&proxy);
                     }
@@ -1484,13 +1515,9 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     st.vault_items.clear(); st.vault_dirty = true;
                     st.vault_root = Some(canonical.clone());
                     st.is_nav_visible = true;
+                    st.navigator_loading = true;
                     let _ = webview.evaluate_script("window.__mdvuToggleNavSidebar?.(true);");
-                    let proxy = proxy.clone();
-                    std::thread::spawn(move || {
-                        let items = navigator::scan_directory_tree(&canonical, 6);
-                        let first = navigator::first_document(&items);
-                        let _ = proxy.send_event(UserEvent::FolderReady(generation, canonical, items, first));
-                    });
+                    spawn_vault_scan(&state, &proxy, generation, canonical, true);
                 }
 
                 UserEvent::RetryDelivery(generation, script) => {
@@ -1619,12 +1646,8 @@ fn run_gui(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                     st.is_nav_visible = !st.is_nav_visible;
                     if st.is_nav_visible && st.vault_items.is_empty() && !st.navigator_loading {
                         if let Some(root) = st.vault_root.clone() {
-                            st.navigator_loading = true; let generation=st.generation;
-                            let proxy = proxy.clone();
-                            std::thread::spawn(move || {
-                                let items = navigator::scan_directory_tree(&root, 6);
-                                let _ = proxy.send_event(UserEvent::NavigatorReady(generation,root, items));
-                            });
+                            st.navigator_loading = true;
+                            spawn_vault_scan(&state, &proxy, st.generation, root, false);
                         }
                     }
                     let vis = st.is_nav_visible;
@@ -2064,6 +2087,33 @@ mod tests {
             find_latest_webview2_dir(dir.path()),
             Some(dir.path().join("150.0.10.0"))
         );
+    }
+
+    #[test]
+    fn pending_scans_only_block_another_scan_of_the_same_generation() {
+        let mut st = folder_state();
+        let (sender, receiver) = channel();
+        st.render_sender = Some(sender);
+        let root = Path::new("vault");
+        let path = root.join("note.md");
+        let old = st.generation;
+        st.navigator_loading = true;
+        st.is_nav_visible = false;
+        update_webview_document(&mut st, &path, false);
+        assert!(receiver.try_recv().unwrap().scan_root.is_none());
+        assert!(!st.navigator_loading);
+
+        st.is_nav_visible = true;
+        update_webview_document(&mut st, &path, false);
+        assert_eq!(
+            receiver.try_recv().unwrap().scan_root.as_deref(),
+            Some(root)
+        );
+        assert!(st.navigator_loading);
+        assert!(!st.apply_folder_scan(old, root, Vec::new()));
+        assert!(st.navigator_loading);
+        assert!(st.apply_folder_scan(st.generation, root, Vec::new()));
+        assert!(!st.navigator_loading);
     }
 
     #[test]

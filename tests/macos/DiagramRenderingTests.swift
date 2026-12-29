@@ -78,14 +78,22 @@ import WebKit
         #expect(try await view.evaluateJavaScriptValue("operations.length") as? Int == 0)
     }
 
-    @Test func pendingDiagramDoesNotDiscardItsIntersectionNotification() async throws {
+    private func controlledIntersections() -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(WKUserScript(source: """
-            window.observers=[];window.jobs=[];
+            window.observers=[];
             window.IntersectionObserver=class {
                 constructor(callback){this.callback=callback;this.targets=new Set;observers.push(this)}
                 observe(target){this.targets.add(target)} unobserve(target){this.targets.delete(target)} disconnect(){this.targets.clear()}
             };
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        return configuration
+    }
+
+    @Test func pendingDiagramDoesNotDiscardItsIntersectionNotification() async throws {
+        let configuration = controlledIntersections()
+        configuration.userContentController.addUserScript(WKUserScript(source: """
+            window.jobs=[];
             window.__mdvuNativeDiagramTransport={post:job=>jobs.push(job),cancel:()=>{}};
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
@@ -98,9 +106,13 @@ import WebKit
         _ = try await view.evaluateJavaScriptValue("""
             const target=document.querySelector('figure');
             target.getBoundingClientRect=()=>{throw Error('Deferred layout invalidated the enter notification')};
+            // The old article's key still belongs to light while a dark reload is in flight.
+            target.dataset.diagramTheme='light';
+            document.documentElement.dataset.theme='dark';
             observers.find(o=>o.targets.has(target)).callback([{target,isIntersecting:true}]);true
             """)
         #expect(try await view.evaluateJavaScriptValue("jobs.length") as? Int == 1)
+        #expect(try await view.evaluateJavaScriptValue("jobs[0].dark") as? Bool == false)
     }
 
     @Test func snapshotWaitsForVisibleDiagramEvenWithoutIntersectionDelivery() async throws {
@@ -219,9 +231,66 @@ import WebKit
         #expect(try await view.evaluateJavaScriptValue("document.querySelector('[data-id=root]').getAttribute('aria-expanded')") as? String == "false")
         _ = try await view.evaluateJavaScriptValue("key('root','ArrowRight');key('root','ArrowDown');key('child','ArrowRight');key('child','ArrowRight');true")
         #expect(try await view.evaluateJavaScriptValue("selected.at(-1)") as? String == "grandchild")
+        _ = try await view.evaluateJavaScriptValue("""
+            const toggle=document.querySelector('[data-id=root] .toc-expander');
+            toggle.click();true
+            """)
+        #expect(try await view.evaluateJavaScriptValue("document.querySelector('[tabindex=\"0\"]').dataset.id") as? String == "root")
+        #expect(try await view.evaluateJavaScriptValue("selected.at(-1)") as? String == "grandchild")
+        _ = try await view.evaluateJavaScriptValue("toggle.click();true")
         _ = try await view.evaluateJavaScriptValue("key('grandchild','ArrowLeft');key('child','Home');key('root','End');true")
         #expect(try await view.evaluateJavaScriptValue("selected.at(-1)") as? String == "sibling")
         #expect(try await view.evaluateJavaScriptValue("document.querySelectorAll('[tabindex=\"0\"]').length") as? Int == 1)
+    }
+
+    @Test func deferredSyntaxColoringPreservesCurrentAndFutureFindHits() async throws {
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: controlledIntersections())
+        let block = "<pre><code class='language-js'>const needle = 3;</code></pre>"
+        let body = "<div style='height:5000px'></div>" + block + "<p>" + String(repeating: "needle ", count: 128) + "</p>" + block
+        view.loadHTMLString(HTMLDocument.make(body: body, title: "Find", theme: .light), baseURL: nil)
+        defer { view.stopLoading() }
+        for _ in 0..<100 {
+            if try await view.evaluateJavaScriptValue("!!window.observers?.some(o=>o.targets.has(document.querySelector('code')))") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        _ = try await view.evaluateJavaScriptValue("""
+            const [code,later]=document.querySelectorAll('code');
+            const observer=observers.find(o=>o.targets.has(code));
+            const enter=()=>observer.callback([...observer.targets].map(target=>({target,isIntersecting:true})));
+            window.__mdvuFind.search('needle');enter();true
+            """)
+        #expect(try await view.evaluateJavaScriptValue("code.querySelector('.find-current')?.textContent") as? String == "needle")
+        #expect(try await view.evaluateJavaScriptValue("window.__mdvuFind.previous();later.querySelector('.find-current')?.textContent") as? String == "needle")
+        _ = try await view.evaluateJavaScriptValue("window.__mdvuFind.clear();enter();true")
+        #expect(try await view.evaluateJavaScriptValue("code.querySelector('.tok-keyword')?.textContent") as? String == "const")
+        #expect(try await view.evaluateJavaScriptValue("code.textContent") as? String == "const needle = 3;")
+    }
+
+    @Test func clearingFindReleasesCodeThatLeftTheViewportDuringSearch() async throws {
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: controlledIntersections())
+        let source = String(repeating: "line of code\n", count: 5200) + "needle"
+        let body = "<pre><code class='language-text'>\(source)</code></pre>"
+        view.loadHTMLString(HTMLDocument.make(body: body, title: "Virtual code", theme: .light), baseURL: nil)
+        defer { view.stopLoading() }
+        for _ in 0..<100 {
+            if try await view.evaluateJavaScriptValue("!!document.querySelector('.mdvu-code-virtual')") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        _ = try await view.evaluateJavaScriptValue("""
+            window.__mdvuFind.search('needle');
+            const chunk=document.querySelector('.find-current').closest('.mdvu-code-virtual');
+            const observer=observers.find(o=>o.targets.has(chunk));
+            const outside=[{target:chunk,isIntersecting:false}];
+            observer.callback(outside);
+            // An unchanged intersection only produces a fresh snapshot after re-observing.
+            const observe=observer.observe.bind(observer);
+            let rearmed=false;
+            observer.observe=target=>{if(target===chunk&&!observer.targets.has(target))rearmed=true;observe(target)};
+            true
+            """)
+        #expect(try await view.evaluateJavaScriptValue("chunk.firstElementChild.hidden") as? Bool == false)
+        _ = try await view.evaluateJavaScriptValue("window.__mdvuFind.clear();if(rearmed)observer.callback(outside);true")
+        #expect(try await view.evaluateJavaScriptValue("chunk.firstElementChild.hidden") as? Bool == true)
     }
 
     @Test func largeCodePreservesTextSelectionAndSearchAcrossLineGroups() async throws {

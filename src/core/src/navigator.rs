@@ -897,8 +897,8 @@ mod tests {
 
     #[test]
     fn test_vault_scanner_filters_ignored_dirs_and_flattens() {
-        let temp = std::env::temp_dir().join(format!("mdvu-test-vault-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&temp);
+        let directory = tempfile::tempdir().unwrap();
+        let temp = directory.path();
         fs::create_dir_all(temp.join("Notes")).unwrap();
         fs::create_dir_all(temp.join("node_modules")).unwrap();
         fs::create_dir_all(temp.join(".hidden")).unwrap();
@@ -910,25 +910,23 @@ mod tests {
         fs::write(temp.join(".hidden").join("sec.md"), "# Ignored").unwrap();
         fs::write(temp.join("Example.app").join("bundle.md"), "# Ignored").unwrap();
 
-        let tree = scan_directory_tree(&temp, 4);
+        let tree = scan_directory_tree(temp, 4);
         let flat = flatten_vault_tree(&tree);
         let names: Vec<&str> = flat.iter().map(|i| i.name.as_str()).collect();
         assert_eq!(names, vec!["nested.markdown", "root.md"]);
 
-        let first = find_first_markdown(&temp);
+        let first = find_first_markdown(temp);
         assert_eq!(first, Some(temp.join("root.md")));
 
         let diagram = temp.join("a.dot");
         fs::write(&diagram, "digraph { A -> B }").unwrap();
-        assert_eq!(find_first_markdown(&temp), Some(temp.join("root.md")));
+        assert_eq!(find_first_markdown(temp), Some(temp.join("root.md")));
         fs::remove_file(temp.join("root.md")).unwrap();
-        assert_eq!(find_first_markdown(&temp), Some(diagram));
+        assert_eq!(find_first_markdown(temp), Some(diagram));
 
         let base_url = get_base_url_for_file(&temp.join("root.md")).unwrap();
         assert!(base_url.starts_with("file://"));
         assert!(base_url.ends_with('/'));
-
-        let _ = fs::remove_dir_all(&temp);
     }
 
     #[cfg(unix)]

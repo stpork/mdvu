@@ -50,13 +50,13 @@ $OldUIScript = $env:MDVU_UI_SCRIPT
 $OldUIResult = $env:MDVU_UI_RESULT_FILE
 $Report = @()
 # A private copy proves that the runtime does not create <exe>.WebView2 beside a portable EXE.
-$Portable = Join-Path $Output 'portable'
-New-Item -ItemType Directory -Force $Portable | Out-Null
-$TestExe = Join-Path $Portable 'mdvu.exe'
-Copy-Item $Exe $TestExe -Force
-$Loader = Join-Path (Split-Path $Exe -Parent) 'WebView2Loader.dll'
-if (Test-Path $Loader) { Copy-Item $Loader $Portable -Force }
+$Portable = Join-Path $Output ('portable-' + [Guid]::NewGuid())
+New-Item -ItemType Directory -Path $Portable | Out-Null
 try {
+ $TestExe = Join-Path $Portable 'mdvu.exe'
+ Copy-Item -LiteralPath $Exe -Destination $TestExe
+ $Loader = Join-Path (Split-Path $Exe -Parent) 'WebView2Loader.dll'
+ if (Test-Path -LiteralPath $Loader) { Copy-Item -LiteralPath $Loader -Destination $Portable }
  Remove-Item Env:WEBVIEW2_USER_DATA_FOLDER,Env:MDVU_UI_SCRIPT,Env:MDVU_UI_RESULT_FILE -ErrorAction SilentlyContinue
  foreach ($Theme in @('system','light','dark')) {
   $Window = [IntPtr]::Zero
@@ -148,6 +148,6 @@ try {
  $env:WEBVIEW2_USER_DATA_FOLDER = $OldProfile
  $env:MDVU_UI_SCRIPT = $OldUIScript
  $env:MDVU_UI_RESULT_FILE = $OldUIResult
- Remove-Item $Portable -Recurse -Force
+ Remove-Item -LiteralPath $Portable -Recurse -Force
  ConvertTo-Json -InputObject $Report -Depth 5 | Set-Content (Join-Path $Output 'results.json') -Encoding UTF8
 }

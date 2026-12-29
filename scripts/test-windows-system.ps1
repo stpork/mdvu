@@ -23,8 +23,6 @@ if ($Fixtures.Count -eq 0) { throw "No Markdown fixtures match $FixtureFilter" }
 $Failures = [Collections.Generic.List[string]]::new()
 $Results = [ordered]@{started=(Get-Date).ToString('o'); computer=$env:COMPUTERNAME; user=$env:USERNAME; os=(Get-CimInstance Win32_OperatingSystem).Caption; cpu=(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name); logicalCPUs=[Environment]::ProcessorCount; session=(Get-Process -Id $PID).SessionId; warmPasses=$WarmPasses; tests=@(); benchmarks=@(); metrics=@()}
 $OldBrowserArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-# Keep the RDP client being covered on the Mac from throttling native UI measurements.
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ($OldBrowserArguments + ' --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion').Trim()
 Start-Transcript -Path (Join-Path $Output 'run.log') -Force | Out-Null
 function Save-Results {
     $Results.failures = @($Failures)
@@ -41,6 +39,7 @@ function Invoke-CLI([string[]]$Arguments, [int]$Timeout = 60) {
     $Info.FileName = $script:Binary
     $Info.Arguments = (($Arguments | ForEach-Object { '"' + $_.Replace('"','\"') + '"' }) -join ' ')
     $Info.UseShellExecute = $false
+    if ($Arguments -contains '--benchmark') { $Info.EnvironmentVariables['MDVU_BENCHMARK_RUNS'] = $BenchmarkRuns.ToString() }
     $Info.RedirectStandardOutput = $true
     $Info.RedirectStandardError = $true
     $Info.StandardOutputEncoding = [Text.Encoding]::UTF8
@@ -65,6 +64,8 @@ function Get-ProcessTree([int]$RootId) {
     return @(Get-Process -Id @($Ids) -ErrorAction SilentlyContinue)
 }
 try {
+    # Keep an occluded RDP client from throttling native UI measurements.
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = ($OldBrowserArguments + ' --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion').Trim()
     if ($Install) {
         if (-not $Msi) { throw '-Install requires -Msi' }
         $Msi = (Resolve-Path $Msi).Path
@@ -99,7 +100,6 @@ try {
     Assert-Test 'CLI TOC JSON' ($TOC.code -eq 0 -and @($TOC.stdout | ConvertFrom-Json).Count -gt 0)
     $Missing = Invoke-CLI -Arguments @((Join-Path $Temp 'missing.md'),'--stdout')
     Assert-Test 'CLI missing input exits nonzero' ($Missing.code -ne 0)
-    $env:MDVU_BENCHMARK_RUNS = $BenchmarkRuns.ToString()
     foreach ($Fixture in $Fixtures) {
         $Bench = Invoke-CLI -Arguments @('--benchmark',$Fixture.FullName)
         $Results.benchmarks += [ordered]@{fixture=$Fixture.Name; bytes=$Fixture.Length; output=$Bench.stdout.Trim(); elapsedMs=$Bench.elapsedMs; cpuMs=$Bench.cpuMs; peakWorkingSet=$Bench.peakWorkingSet; exit=$Bench.code}
@@ -142,7 +142,6 @@ public static class MdvuCapture {
             $Profile = Join-Path $Temp ('webview-' + [Guid]::NewGuid())
             $OldMetrics = $env:MDVU_METRICS_FILE
             $OldCache = $env:MDVU_CACHE_DIR
-            $env:MDVU_CACHE_DIR = Join-Path $Profile 'diagram-cache'
             $OldUIScript = $env:MDVU_UI_SCRIPT; $OldUIResult = $env:MDVU_UI_RESULT_FILE
             New-Item -ItemType Directory -Force $Profile | Out-Null
             $FixtureKey = $Fixture.FullName.Substring((Resolve-Path 'tests/fixtures').Path.Length+1).Replace('\','/')
@@ -157,17 +156,18 @@ public static class MdvuCapture {
             $PolicyJSON = if ($Policies.ContainsKey($FixtureKey)) { ConvertTo-Json -InputObject $Policies[$FixtureKey] -Depth 6 -Compress } else { '{}' }
             $Content = "window.__mdvuContentPolicy=$PolicyJSON;"
             [IO.File]::WriteAllText($CheckScript, ($Content + 'window.__mdvuFullControlAudit=' + $FullControls + ';window.__mdvuAuditIdleProbe=' + $IdleProbe + ';window.__mdvuExpectedDiagramErrors=' + $ExpectedJSON + ';' + [Environment]::NewLine + $UISource))
-            $env:MDVU_UI_SCRIPT = $CheckScript
             $UIResult = Join-Path $Output ($Fixture.BaseName+'-ui.json')
             Remove-Item $UIResult -ErrorAction SilentlyContinue
-            $env:MDVU_UI_RESULT_FILE = $UIResult
             $Telemetry = Join-Path $Output ($Fixture.BaseName+'-ready.json')
             Remove-Item $Telemetry -ErrorAction SilentlyContinue
-            $env:MDVU_METRICS_FILE = $Telemetry
             $OldProfile = $env:WEBVIEW2_USER_DATA_FOLDER
-            $env:WEBVIEW2_USER_DATA_FOLDER = $Profile
             $Process = $null
             try {
+                $env:MDVU_CACHE_DIR = Join-Path $Profile 'diagram-cache'
+                $env:MDVU_UI_SCRIPT = $CheckScript
+                $env:MDVU_UI_RESULT_FILE = $UIResult
+                $env:MDVU_METRICS_FILE = $Telemetry
+                $env:WEBVIEW2_USER_DATA_FOLDER = $Profile
                 $Clock = [Diagnostics.Stopwatch]::StartNew()
                 $Process = Start-Process $script:Binary -RedirectStandardError (Join-Path $Output ($Fixture.BaseName+'-stderr.log')) -ArgumentList @('"'+$Fixture.FullName+'"','--theme','light') -PassThru
                 $Samples = @(); $FirstWindowMs = $null
@@ -204,15 +204,15 @@ public static class MdvuCapture {
                 $Failures.Add("$($Fixture.Name): $($_.Exception.Message)"); Write-Warning $_
                 if (-not (Test-Path $UIResult)) { break }
             } finally {
-                if ($Process -and -not $Process.HasExited) { [void]$Process.CloseMainWindow(); if (-not $Process.WaitForExit(5000)) { $Process.Kill() } }
                 $env:WEBVIEW2_USER_DATA_FOLDER = $OldProfile
                 $env:MDVU_METRICS_FILE = $OldMetrics
                 $env:MDVU_CACHE_DIR = $OldCache
                 $env:MDVU_UI_SCRIPT = $OldUIScript; $env:MDVU_UI_RESULT_FILE = $OldUIResult
+                if ($Process -and -not $Process.HasExited) { [void]$Process.CloseMainWindow(); if (-not $Process.WaitForExit(5000)) { $Process.Kill() } }
                 Remove-Item $Profile -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
     }
 } catch { $Failures.Add($_.Exception.Message); Write-Warning $_ }
-finally { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $OldBrowserArguments; Remove-Item Env:MDVU_BENCHMARK_RUNS -ErrorAction SilentlyContinue; Save-Results; Stop-Transcript | Out-Null }
+finally { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $OldBrowserArguments; Save-Results; Stop-Transcript | Out-Null }
 if ($Failures.Count) { throw "Windows validation failed: $($Failures -join '; ')" }

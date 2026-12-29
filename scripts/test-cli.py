@@ -255,6 +255,16 @@ class NativeCLI(unittest.TestCase):
                 self.assertIn(reason, result.stderr)
                 self.assertEqual(doc.read_bytes(), b"# Original")
 
+    @unittest.skipUnless(sys.platform == "darwin", "AppKit snapshots")
+    def test_snapshot_rejects_unsupported_input_before_launch(self):
+        doc = self.root / "source.unsupported"
+        doc.write_bytes(b"# Original")
+        out = self.root / "unused.png"
+        result = subprocess.run([BINARY, doc, "--snapshot", out], capture_output=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"unsupported", result.stderr)
+        self.assertFalse(out.exists())
+
     def test_standalone_skips_cached_engines_and_literal_math(self):
         cache = self.root / "cache"
         cache.mkdir()
