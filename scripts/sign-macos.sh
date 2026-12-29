@@ -5,37 +5,16 @@ umask 077
 cd "$(dirname "$0")/.."
 project=mdvu
 name=mdvu
-out="$PWD/dist/signed"
-stage="$out/.notary"
-credentials=$(mktemp -d)
-cleanup() {
-    if [[ -f "$credentials/signing.keychain-db" ]]; then
-        security delete-keychain "$credentials/signing.keychain-db" || true
-    fi
-    rm -rf "$credentials"
-}
-trap cleanup EXIT
-
-if [[ ${GITHUB_ACTIONS:-} == true ]]; then
-    [[ $GITHUB_REPOSITORY == "stpork/$project" && $GITHUB_REF == refs/tags/v* ]]
-    kc="$credentials/signing.keychain-db"
-    password=$(openssl rand -hex 32)
-    security create-keychain -p "$password" "$kc"
-    security set-keychain-settings -lut 7200 "$kc"
-    security unlock-keychain -p "$password" "$kc"
-    printf %s "${MACOS_CERTIFICATE_BASE64:?}" | base64 -D > "$credentials/developer.p12"
-    security import "$credentials/developer.p12" -k "$kc" -P "${MACOS_CERTIFICATE_PASSWORD:?}" -T /usr/bin/codesign
-    security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$kc" >/dev/null
-    security list-keychains -d user -s "$kc"
-    identity=${MACOS_SIGN_IDENTITY:?}
-    MACOS_KEYCHAIN="$kc"
-    printf %s "${ASC_PRIVATE_KEY_BASE64:?}" | base64 -D > "$credentials/key.p8"
-    auth=(--key "$credentials/key.p8" --key-id "${ASC_KEY_ID:?}" --issuer "${ASC_ISSUER_ID:?}")
-    unset MACOS_CERTIFICATE_BASE64 MACOS_CERTIFICATE_PASSWORD ASC_PRIVATE_KEY_BASE64
-else
-    identity=${MACOS_SIGN_IDENTITY:-$(cat "$HOME/.appstoreconnect/$project/signing-identity")}
-    auth=(--keychain-profile "${NOTARY_PROFILE:-$project-notary}")
+if [[ ${GITHUB_ACTIONS:-} == true || ${CI:-} == true ]]; then
+    echo "Developer ID signing and notarization require the local release Mac." >&2
+    exit 1
 fi
+
+dist=${MDVU_DIST_DIR:-"$PWD/dist"}
+out=${MDVU_SIGNED_DIR:-"$dist/signed"}
+stage="$out/.notary"
+identity=${MACOS_SIGN_IDENTITY:-$(cat "$HOME/.appstoreconnect/$project/signing-identity")}
+auth=(--keychain-profile "${NOTARY_PROFILE:-$project-notary}")
 [[ $identity =~ ^[0-9A-Fa-f]{40}$ ]] || { echo "Expected the project certificate fingerprint" >&2; exit 1; }
 security find-identity -v -p codesigning | grep -F "$identity" | grep -F 'Developer ID Application:'
 
@@ -75,8 +54,8 @@ case ${1:-} in
         version=$(tr -d '[:space:]' < version.txt)
         for arch in arm64 x86_64 universal; do
             zip="mdvu-$version-macos-$arch.zip"
-            (cd dist && shasum -a 256 -c "$zip.sha256")
-            ditto -x -k "dist/$zip" "$stage/apps"
+            (cd "$dist" && shasum -a 256 -c "$zip.sha256")
+            ditto -x -k "$dist/$zip" "$stage/apps"
         done
         for arch in arm64 x86_64 universal; do
             app="$stage/apps/mdvu-$arch.app"
@@ -98,9 +77,7 @@ esac
 primary="$stage/apps/$name.app"
 version=$(plutil -extract CFBundleShortVersionString raw "$primary/Contents/Info.plist")
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-if [[ ${GITHUB_ACTIONS:-} == true ]]; then
-    [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Version mismatch" >&2; exit 1; }
-fi
+[[ "$version" == "$(tr -d '[:space:]' < version.txt)" ]] || { echo "Version mismatch" >&2; exit 1; }
 notarize "$stage/$project-apps.zip"
 for app in "$stage"/apps/*.app; do
     verify_app "$app"

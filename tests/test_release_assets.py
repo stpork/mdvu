@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import plistlib
 import shutil
@@ -18,6 +19,27 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("set_version", ROOT / "scripts/set-version.py")
 versions = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(versions)
+
+
+class SigningTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("bash"), "Signing helpers use Bash")
+    def test_ci_cannot_sign_distribution_packages(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        for marker in ("scripts/sign-macos.sh", "scripts/package-app-store.sh",
+                       "MACOS_CERTIFICATE_BASE64", "ASC_PRIVATE_KEY_BASE64",
+                       "scripts/release-assets.py release"):
+            self.assertNotIn(marker, workflow)
+        with tempfile.TemporaryDirectory() as home:
+            for name in ("sign-macos.sh", "package-app-store.sh"):
+                for flag in ("CI", "GITHUB_ACTIONS"):
+                    with self.subTest(script=name, flag=flag):
+                        result = subprocess.run(
+                            ["bash", ROOT / "scripts" / name],
+                            env={"PATH": os.environ["PATH"], "HOME": home, flag: "true"},
+                            text=True, capture_output=True,
+                        )
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("local release Mac", result.stderr)
 
 
 class VersionTests(unittest.TestCase):

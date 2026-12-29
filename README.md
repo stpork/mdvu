@@ -171,7 +171,7 @@ In the Mac App Store build, choose **File → Open** and select the project or v
 
 #### If macOS blocks MDVu
 
-The release workflow signs the app and DMG with Developer ID and requires Apple notarization. Homebrew installs the same notarized universal app from the ZIP. Releases through 0.6.1 predate this workflow.
+The app and DMG are signed locally with Developer ID and notarized by Apple. Homebrew installs the same notarized universal app from the ZIP. Releases through 0.6.1 predate this workflow.
 
 If macOS blocks a download, leave Gatekeeper enabled. Check the version and the published SHA-256 on [GitHub Releases](https://github.com/stpork/mdvu/releases/latest). Discard a damaged copy or a file with a mismatched checksum. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
 

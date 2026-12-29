@@ -176,20 +176,22 @@ mdvu document.md --toc
 
   The disposable Windows CI VM temporarily permits unmanaged MSI installations for the standard-user test and restores its original `DisableMSI` policy afterward. This is test-host setup; the application and installer do not change machine policy. Failed installer reports are saved even when cleanup also fails.
 
-* A release tag must match `version.txt` and point to a commit on `main`. After all three build jobs pass, the signing job runs in the `macos-release` environment on `stpork/mdvu`. Publication takes only the notarized macOS artifact and the tested Windows artifact. `scripts/release-assets.py` verifies all six packages and their SHA-256 sidecars before publishing the draft. The manifest identifies the tested commit. `scripts/publish-release.sh` handles tagging from green `develop`, Homebrew and the website refresh.
+* CI builds, tests and uploads artifacts. Developer ID and App Store distribution signing run on the local Mac. The workflow has read-only repository permissions and receives no signing credentials. Pushing a tag alone does not publish a release.
 
 ### Publishing a release
 
-Use a clean `develop` branch with a successful CI run for its exact commit.
+Use a clean `develop` branch with a successful push CI run for its exact commit. On the release Mac, use the local Developer ID Application certificate, the fingerprint in `MACOS_SIGN_IDENTITY` or `~/.appstoreconnect/mdvu/signing-identity`, and the local notarytool Keychain profile (`NOTARY_PROFILE`, default `mdvu-notary`). The Mac App Store package uses its own distribution identities and provisioning profile via `scripts/package-app-store.sh`.
 
 Before publishing, fetch the remote branches and fast-forward local `main` to `origin/main`. The helper refuses a divergent or outdated local `main`; merge any new mainline changes into `develop` and rerun CI before releasing.
 
 ```sh
 ./build.sh publish         # Download and validate all six CI packages; preview only
-./build.sh publish --yes   # Merge, tag, wait for tested publication; update Homebrew/site
+./build.sh publish --yes   # Sign and notarize locally, tag, publish and refresh Homebrew/site
 ```
 
-Use `python3 scripts/set-version.py X.Y.Z` to update `version.txt`, `Info.plist`, both Rust package versions and `Cargo.lock` together, then update the matching `CHANGELOG.md` section before pushing the release candidate. CI checks that these versions agree. The release helper never replaces an existing tag or public release. Tag CI tests Linux, macOS and Windows, builds all six packages, verifies SHA-256, uploads to a draft, checks the uploaded set, then makes it public. A failed or incomplete upload stays a draft. `release-manifest.json` records the exact source commit, package sizes and hashes.
+Use `python3 scripts/set-version.py X.Y.Z` to update `version.txt`, `Info.plist`, both Rust package versions and `Cargo.lock` together, then update the matching `CHANGELOG.md` section before pushing the release candidate. CI checks that these versions agree. The release helper never replaces an existing tag or public release. The helper verifies all six CI packages and signs the three macOS apps locally. It obtains and staples Apple's notarization tickets for the apps and disk image. Only the signed output and the tested Windows artifacts enter the release set. After verification, the helper fast-forwards `main`, tags the tested commit and runs `scripts/release-assets.py` locally. That script checks the uploaded draft before publishing it. A failed or incomplete upload stays a draft. `release-manifest.json` records the exact source commit, package sizes and hashes.
+
+If Apple is still processing an upload or a draft upload fails, rerun `./build.sh publish --yes` from the same clean commit. The helper keeps the local notarization receipts and verified Mac packages under `dist/publish/<commit>/`. It can resume an unpublished release only for a matching tag. After publication, update any remaining channels from the published files without moving the tag.
 
 Each release also includes identical package copies with stable names, such as `mdvu-macos.dmg` and `mdvu-windows-x86_64.msi`, and matching SHA-256 sidecars. Clients following the newest release can use `/releases/latest/download/<stable-name>`. The website binds installer links to the version shown on the page. Versioned package names, tags and historical download URLs are retained. Stable copies are prepared and verified with the draft before publication.
 

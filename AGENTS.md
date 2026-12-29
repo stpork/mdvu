@@ -32,7 +32,7 @@ The Python suite also runs the Node tests, checks generated reader policy and ve
 - A pending figure belongs to the source, renderer and resolved theme used by `compute_diagram_cache_key`. Preserve them through lazy dispatch. Keep the system-theme fallback for standalone HTML. Use `DiagramCache` for validated, bounded SVG storage and isolate probes with `MDVU_CACHE_DIR`.
 - Find keeps text nodes even outside the marked window. Defer replacement of code with hits until Clear. Recheck virtual chunks held by a current mark on Next or Clear. Disconnect observers and cancel outstanding diagram jobs when replacing the article. Run `node --test tests/ui/*.test.cjs tests/ui/*.test.mjs` and the WebKit diagram tests.
 - Content audits inspect mounted SVGs. Also run `tests/ui/check-visible-diagrams.js` as the native audit script on Heavy and the catalogue to check real scroll-driven mounting and release. A cache hit alone proves neither.
-- Keep Cargo output paths and packaging inputs identical. macOS Make and universal targets consume the checkout's `target/`. The Windows shell driver passes its selected target directory to Cargo and reads the EXE there. Release signing and publishing stay separate from local packaging tests.
+- Keep Cargo output paths and packaging inputs identical. macOS Make and universal targets consume the checkout's `target/`. The Windows shell driver passes its selected target directory to Cargo and reads the EXE there. Use the local release Mac for Developer ID signing, notarization and Store signing. CI produces test artifacts only. Run `./build.sh publish` for a read-only preview and keep signing credentials out of Actions.
 
 ## macOS
 

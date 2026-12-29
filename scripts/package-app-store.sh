@@ -1,6 +1,10 @@
 #!/bin/bash
 # Keep the sandboxed Mac App Store build separate from Developer ID downloads.
 set -euo pipefail
+if [[ ${GITHUB_ACTIONS:-} == true || ${CI:-} == true ]]; then
+    echo "App Store signing requires the local release Mac." >&2
+    exit 1
+fi
 # Override with a Mac App Store distribution profile for com.st.mdvu.
 profile=${APP_STORE_PROFILE:-"$HOME/.appstoreconnect/mdvu/MacAppStore.provisionprofile"}
 [[ "$profile" = /* ]] || profile="$PWD/$profile"
@@ -72,7 +76,7 @@ plutil -insert MDVuStoreBuild -bool YES "$info"
 plutil -insert LSApplicationCategoryType -string public.app-category.productivity "$info"
 plutil -insert CFBundleDisplayName -string MDVu "$info"
 cp packaging/macos/PrivacyInfo.xcprivacy "$app/Contents/Resources/"
-cp "$stage/embedded.provisionprofile" "$app/Contents/"
+install -m 644 "$stage/embedded.provisionprofile" "$app/Contents/embedded.provisionprofile"
 
 icons="$stage"
 mkdir "$icons/mdvu.iconset"
@@ -86,6 +90,9 @@ for size in 16 32 128 256 512; do
     done
 done
 iconutil -c icns "$icons/mdvu.iconset" -o "$app/Contents/Resources/mdvu.icns"
+# Only the staged bundle must be readable after installation, even under umask 077.
+chmod -R a+rX "$app"
+umask 022
 codesign --force --sign "$APP_STORE_IDENTITY" "$app/Contents/Frameworks/libmdvu_core.dylib"
 codesign --force --sign "$APP_STORE_IDENTITY" --entitlements "$stage/AppStore.entitlements" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
@@ -94,6 +101,7 @@ pkgutil --check-signature "$pkg"
 pkgutil --expand-full "$pkg" "$stage/expanded"
 payload="$stage/expanded/com.st.mdvu.pkg/Payload/mdvu.app"
 codesign --verify --deep --strict --all-architectures "$payload"
+test -z "$(find "$payload" ! -perm -004 -print)"
 cmp "$stage/embedded.provisionprofile" "$payload/Contents/embedded.provisionprofile"
 test "$(plutil -extract CFBundleShortVersionString raw "$payload/Contents/Info.plist")" = "$version"
 test "$(plutil -extract CFBundleVersion raw "$payload/Contents/Info.plist")" = "$build"
