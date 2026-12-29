@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-29
+
+### Fixed
+
+- Keep search matches highlighted as code scrolls into view. Large code blocks with unfinished strings or comments no longer stall syntax highlighting.
+- Keep light and dark diagram caches separate when switching themes. Preserve word boundaries in multiline headings and keyboard focus when collapsing the table of contents.
+- On macOS, remember the file navigator, keep watching documents across file replacements, and respect changes to reading width and automatic dialect detection while loading documents.
+- On macOS, keep snapshots from changing saved layout preferences and report unsupported snapshot inputs immediately.
+- On Windows, apply the latest search query before navigating matches, commit zoom edits once and avoid a second render at startup in dark mode.
+- On Windows, keep folder listings current when switching documents, open files with Enter and toggle folders once on double-click.
+
 ## [0.7.1] - 2026-12-29
 
 ### Changed
