@@ -19,6 +19,29 @@ def executable(path, text):
 
 
 class BuildBoundaries(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "Native macOS build")
+    def test_native_core_replaces_stale_library_with_cargo_target_set(self):
+        host = subprocess.check_output(["rustc", "--print", "host-tuple"], text=True).strip()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            shutil.copy(ROOT / "Makefile", root)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\n[package]\nname = "mdvu-core"\nversion = "0.0.0"\nedition = "2021"\n'
+                '[lib]\ncrate-type = ["cdylib"]\npath = "lib.rs"\n'
+            )
+            source = root / "lib.rs"
+            env = dict(os.environ, CARGO_NET_OFFLINE="true")
+            env.pop("CARGO_BUILD_TARGET", None)
+            for target, profile in [("rust-all", "debug"), ("rust-release", "release")]:
+                with self.subTest(target=target):
+                    library = root / "target" / profile / "libmdvu_core.dylib"
+                    source.write_text('#[no_mangle] pub extern "C" fn old_core() {}\n')
+                    subprocess.run(["make", target], cwd=root, env=env, check=True)
+                    source.write_text('#[no_mangle] pub extern "C" fn current_core() {}\n')
+                    subprocess.run(["make", target], cwd=root, env=dict(env, CARGO_BUILD_TARGET=host), check=True)
+                    symbols = subprocess.check_output(["nm", "-gU", library], text=True)
+                    self.assertIn("_current_core", symbols)
+
     @unittest.skipUnless(shutil.which("sh") and os.name == "posix", "POSIX cross-build driver")
     def test_windows_zip_uses_current_cargo_output(self):
         with tempfile.TemporaryDirectory() as temp:

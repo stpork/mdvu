@@ -2,9 +2,16 @@
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path "$PSScriptRoot/../..").Path
 $Before = Get-Location
-$Benchmark = $env:MDVU_BENCHMARK_RUNS
-$Smoke = $env:MDVU_GUI_SMOKE
 $Scratch = Join-Path ([IO.Path]::GetTempPath()) ("mdvu-runner-" + [Guid]::NewGuid())
+$Expected = @{
+    MDVU_BENCHMARK_RUNS = '23'
+    MDVU_GUI_SMOKE = 'off'
+    WEBVIEW2_USER_DATA_FOLDER = Join-Path $Scratch 'profile'
+    MDVU_UI_SCRIPT = Join-Path $Scratch 'caller.js'
+    MDVU_UI_RESULT_FILE = Join-Path $Scratch 'caller.json'
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--lang=en-US'
+}
+$Original = @{}
 New-Item -ItemType Directory -Path $Scratch | Out-Null
 try {
     Set-Location $Root
@@ -13,8 +20,10 @@ try {
     Set-Content -LiteralPath $Sentinel -Value 'existing'
     $Invalid = Join-Path $Scratch 'invalid.exe'
     Set-Content -LiteralPath $Invalid -Value 'not executable'
-    $env:MDVU_BENCHMARK_RUNS = '23'
-    $env:MDVU_GUI_SMOKE = 'off'
+    foreach ($Key in $Expected.Keys) {
+        $Original[$Key] = [Environment]::GetEnvironmentVariable($Key)
+        [Environment]::SetEnvironmentVariable($Key, $Expected[$Key])
+    }
     foreach ($Name in 'startup','gui','system') {
         $Script = (Resolve-Path "scripts/test-windows-$Name.ps1").Path
         $Params = @{Exe = $Invalid}
@@ -24,19 +33,28 @@ try {
             $Params.SkipUI = $true
             $Params.FixtureFilter = 'test-onescreen.md'
         }
+        $Failed = $false
         try { & $Script @Params } catch {
+            $Failed = $true
             Write-Host "Expected $Name launch failure" $_.Exception.Message
-            continue
         }
-        throw "Unexpected success for $Name"
+        if (-not $Failed) { throw "Unexpected success for $Name" }
+        foreach ($Key in $Expected.Keys) {
+            if ([Environment]::GetEnvironmentVariable($Key) -cne $Expected[$Key]) {
+                throw "$Name failed to restore $Key"
+            }
+        }
     }
     if ((Get-Content -LiteralPath $Sentinel) -ne 'existing') { throw 'Existing portable file changed' }
-    if ($env:MDVU_BENCHMARK_RUNS -ne '23') { throw 'Lost benchmark setting' }
-    if ($env:MDVU_GUI_SMOKE -ne 'off') { throw 'Lost smoke setting' }
     if (Get-ChildItem -LiteralPath $Scratch -Filter 'portable-*') { throw 'Leaked private portable directory' }
 } finally {
-    $env:MDVU_BENCHMARK_RUNS = $Benchmark
-    $env:MDVU_GUI_SMOKE = $Smoke
+    foreach ($Key in $Original.Keys) {
+        if ($null -eq $Original[$Key]) {
+            Remove-Item -LiteralPath "Env:$Key" -ErrorAction SilentlyContinue
+        } else {
+            [Environment]::SetEnvironmentVariable($Key, $Original[$Key])
+        }
+    }
     Set-Location $Before
     Remove-Item -LiteralPath $Scratch -Recurse -Force
 }

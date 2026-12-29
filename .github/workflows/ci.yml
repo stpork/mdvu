@@ -54,6 +54,9 @@ jobs:
       - name: Run Rust Core Unit Tests
         run: cargo test -p mdvu-core --verbose
 
+      - name: Verify native core library paths with CARGO_BUILD_TARGET
+        run: python3 -m unittest discover -s tests -p test_build_boundaries.py -k native_core
+
       - name: Run shared Rust coverage
         run: |
           rustup component add llvm-tools-preview
@@ -172,6 +175,10 @@ jobs:
             [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$parseErrors)
             if ($parseErrors) { throw ($parseErrors | Out-String) }
           }
+
+      - name: Verify Windows runner cleanup on launch failure
+        shell: pwsh
+        run: ./tests/windows/RunnerIsolation.ps1
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@1.101.0

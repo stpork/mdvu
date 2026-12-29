@@ -92,11 +92,15 @@ clean:
 	rm -rf "$(PROJECT_ROOT)/dist"
 	rm -f "$(PROJECT_ROOT)"/*.bc "$(PROJECT_ROOT)/tests"/*.bc
 
+# Native Swift builds load target/{debug,release} directly. Even a host-triple
+# CARGO_BUILD_TARGET would put the new dylib one directory deeper.
+NATIVE_CORE_BUILD = env -u CARGO_BUILD_TARGET cargo build --target-dir "$(PROJECT_ROOT)/target" -p mdvu-core
+
 rust-all:
-	cargo build --target-dir "$(PROJECT_ROOT)/target" -p mdvu-core
+	$(NATIVE_CORE_BUILD)
 
 rust-release:
-	cargo build --release --target-dir "$(PROJECT_ROOT)/target" -p mdvu-core
+	$(NATIVE_CORE_BUILD) --release
 
 rust-test:
 	cargo test -p mdvu-core
