@@ -58,8 +58,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private var tocRoots: [TOCNode] = []
     private var watcher: FileWatcher?
     private let options: CLIOptions
+    private let layoutDefaults: UserDefaults?
     private let profiler: StartupProfiler
-    private let pipeline: MarkdownPipeline
     private var userSelectedDialect: MarkdownDialect?
     private(set) var currentDialect: MarkdownDialect
     private var hasShown = false
@@ -68,6 +68,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private var scheduledSnapshotGeneration: Int?
     private(set) var finishedSnapshotRun = false
     private(set) var isFullWidth: Bool
+    private var widthChangedDuringLoad = false
     private(set) var isSidebarVisible: Bool = false
     private(set) var isFileNavigatorVisible: Bool = false
     private var lastSidebarWidth = SidebarSizing.defaultWidth
@@ -114,7 +115,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private var pendingFragment: String?
     private let navigationHistory = NavigationHistory()
     private var isNavigatingHistory = false
-    private let renderQueue: OperationQueue = {
+    let renderQueue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "com.mdvu.render"
         queue.qualityOfService = .userInitiated
@@ -157,14 +158,18 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         return literal
     }
 
-    init(url: URL, directoryMode: Bool, options: CLIOptions, profiler: StartupProfiler, frameAutosaveName: String = "mdvu.mainWindow") {
+    init(url: URL, directoryMode: Bool, options: CLIOptions, profiler: StartupProfiler,
+         frameAutosaveName: String = "mdvu.mainWindow", defaults: UserDefaults = .standard) {
         self.options = options; self.profiler = profiler
         self.frameAutosaveName = frameAutosaveName
-        self.pipeline = MarkdownPipeline(dialect: options.dialect, mermaid: options.mermaid, isDialectExplicit: options.isDialectExplicit)
+        self.userSelectedDialect = options.isDialectExplicit ? options.dialect : nil
         self.currentDialect = options.dialect
-        self.isFullWidth = options.fullWidth ?? (options.snapshotPath != nil ? false : UserDefaults.standard.bool(forKey: "layout.fullWidth"))
-        self.isSidebarVisible = options.snapshotPath != nil ? true : (UserDefaults.standard.object(forKey: "layout.sidebarVisible") as? Bool ?? false)
-        self.isFileNavigatorVisible = directoryMode || (options.navigator ?? false)
+        // Snapshot controls use fixed initial values and never write back to the reader.
+        let layout = options.snapshotPath == nil ? defaults : nil
+        self.layoutDefaults = layout
+        self.isFullWidth = options.fullWidth ?? layout?.bool(forKey: "layout.fullWidth") ?? false
+        self.isSidebarVisible = layout?.bool(forKey: "layout.sidebarVisible") ?? true
+        self.isFileNavigatorVisible = directoryMode || (options.navigator ?? layout?.bool(forKey: "layout.fileNavigatorVisible") ?? false)
         if let prewarmed = WebKitPrewarmer.takePrewarmedWebView() {
             webView = prewarmed
         } else {
@@ -657,8 +662,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             self.render(documentURL, position: position, restoring: restoredEntry)
         }
         if let scrollScript { webView.evaluateJavaScript(scrollScript) { position, _ in render(position) } } else { render(nil) }
-        watcher?.invalidate()
-        watcher = FileWatcher(url: documentURL) { [weak self] in self?.openDocument(documentURL, preserveScroll: true) }
+        // A reload can land between unlink and replacement. Keep the pending rearm alive.
+        if changedDocument || watcher == nil {
+            watcher?.invalidate()
+            watcher = FileWatcher(url: documentURL) { [weak self] in self?.openDocument(documentURL, preserveScroll: true) }
+        }
     }
 
     private func render(_ url: URL, position: Any?, restoring entry: NavigationEntry?) {
@@ -701,21 +709,14 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
         }
 
         let operation = BlockOperation()
-        let userDialect = self.userSelectedDialect
-        let basePipeline = self.pipeline
-        let options = self.options
+        let pipeline = MarkdownPipeline(dialect: userSelectedDialect ?? .generic, mermaid: options.mermaid,
+                                        isDialectExplicit: userSelectedDialect != nil)
         operation.addExecutionBlock { [weak self, weak operation] in
             guard let operation, !operation.isCancelled else { return }
             do {
                 let data = try Data(contentsOf: url, options: .mappedIfSafe)
                 guard !operation.isCancelled else { return }
                 let source = MarkdownDocument.prepareSource(String(decoding: data, as: UTF8.self), for: url)
-                let pipeline: MarkdownPipeline = {
-                    if let userDialect {
-                        return MarkdownPipeline(dialect: userDialect, mermaid: options.mermaid, isDialectExplicit: true)
-                    }
-                    return basePipeline
-                }()
                 let rendered = autoreleasepool { pipeline.render(source, diagramTheme: diagramTheme) }
                 guard !operation.isCancelled else { return }
                 let html = HTMLDocument.make(body: rendered.body, title: rendered.title ?? url.lastPathComponent, theme: theme, fullWidth: fullWidth, baseURL: url.deletingLastPathComponent(), generation: generation)
@@ -987,7 +988,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             lastSidebarWidth = max(SidebarSizing.minimumWidth, sidebarContainer.frame.width)
         }
         isSidebarVisible.toggle()
-        UserDefaults.standard.set(isSidebarVisible, forKey: "layout.sidebarVisible")
+        layoutDefaults?.set(isSidebarVisible, forKey: "layout.sidebarVisible")
         preserveReadingAnchor("panes") { [weak self] in self?.rebuildSplitSubviews() }
         updateSidebarControl()
     }
@@ -997,7 +998,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
             lastNavigatorWidth = max(180, nav.frame.width)
         }
         isFileNavigatorVisible.toggle()
-        UserDefaults.standard.set(isFileNavigatorVisible, forKey: "layout.fileNavigatorVisible")
+        layoutDefaults?.set(isFileNavigatorVisible, forKey: "layout.fileNavigatorVisible")
         if isFileNavigatorVisible {
             if vaultNavigatorView == nil { createFileNavigator() }
             if let docURL = currentURL {
@@ -1091,6 +1092,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     private func documentContentReady(generation: Int) {
         guard !isTornDown, loadState.finish(generation) else { return }
         profiler.mark("webview.firstContent")
+        if widthChangedDuringLoad {
+            widthChangedDuringLoad = false
+            applyFullWidth()
+        }
         if let leadingRenderer {
             self.leadingRenderer = nil
             DiagramRenderingService.shared.prepare(leadingRenderer)
@@ -1433,12 +1438,15 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, WKNa
     @objc func reload(_ sender: Any?) { if let currentURL { openDocument(currentURL, preserveScroll: true) } }
     @objc func toggleFullWidth(_ sender: Any?) {
         isFullWidth.toggle()
-        UserDefaults.standard.set(isFullWidth, forKey: "layout.fullWidth")
+        layoutDefaults?.set(isFullWidth, forKey: "layout.fullWidth")
         updateFullWidthControl()
-        preserveReadingAnchor("width") { [weak self] in
-            guard let self else { return }
-            self.webView.evaluateJavaScript("document.documentElement.classList.toggle('full-width', \(self.isFullWidth ? "true" : "false"))")
-        }
+        // A pending render may still contain the width of the previous article.
+        if !loadState.isReady { widthChangedDuringLoad = true }
+        preserveReadingAnchor("width") { [weak self] in self?.applyFullWidth() }
+    }
+
+    private func applyFullWidth() {
+        webView.evaluateJavaScript("document.documentElement.classList.toggle('full-width', \(isFullWidth ? "true" : "false"))")
     }
 
     @objc private func backForwardAction(_ sender: Any?) {

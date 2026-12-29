@@ -59,15 +59,7 @@ final class AboutPanelController: NSObject, NSTextViewDelegate {
         _ = urlOpener(Self.website)
     }
 
-    var urlOpener: (URL) -> Bool = { url in
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil ||
-           ProcessInfo.processInfo.environment["SWIFT_TESTING_ENTRY_POINT"] != nil ||
-           ProcessInfo.processInfo.processName.contains("Test") ||
-           ProcessInfo.processInfo.arguments.contains(where: { $0.contains("xctest") || $0.contains("Testing") }) {
-            return true
-        }
-        return NSWorkspace.shared.open(url)
-    }
+    var urlOpener: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     private(set) var window: AboutWindow?
 
     static func makeAttributedString(version: String) -> NSAttributedString {

@@ -7,13 +7,27 @@ const lang=(el.className.match(/\blanguage-([\w-]+)\b/)||[,''])[1].toLowerCase()
 if(/^(text|plain|plaintext|txt|none)$/.test(lang))return;
 const isHashComment=/^(py|python|sh|bash|zsh|rb|ruby|yaml|yml|r|pl|perl|dockerfile|makefile)$/.test(lang);
 const isCStyle=/^(c|cpp|cxx|h|hpp|objc|m|mm|cs|swift|go|rust|rs|java|kt|kotlin|js|javascript|ts|typescript|json)$/.test(lang);
-const token=/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*|\b(?:class|struct|enum|protocol|func|let|var|if|else|for|while|return|import|from|def|async|await|throw|throws|try|catch|switch|case|const|function|new|true|false|null|nil|public|private|static|final)\b|\b\d+(?:\.\d+)?\b)/g;
+const token=/(["'`]|\/\*|\/\/[^\n]*|#[^\n]*|\b(?:class|struct|enum|protocol|func|let|var|if|else|for|while|return|import|from|def|async|await|throw|throws|try|catch|switch|case|const|function|new|true|false|null|nil|public|private|static|final)\b|\b\d+(?:\.\d+)?\b)/g;
+const quoted={'"':/(?:\\.|[^"\\])*/y,"'":/(?:\\.|[^'\\])*/y,'`':/(?:\\.|[^`\\])*/y};
+const failedThrough={};
 let out='',last=0,match;
 while((match=token.exec(source))!==null){
-const start=match.index;
+const start=match.index,opener=match[0];
+// Each unmatched opener excludes the rest of that same string or comment.
+// Retrying the whole suffix at each escaped quote would be quadratic.
+if(opener==='/*'){
+const end=failedThrough[opener]?-1:source.indexOf('*/',start+2);
+if(end<0){failedThrough[opener]=source.length;token.lastIndex=start+1;continue}
+token.lastIndex=end+2;
+}else if(quoted[opener]){
+if(start<failedThrough[opener])continue;
+const body=quoted[opener];body.lastIndex=start+1;body.test(source);
+if(source[body.lastIndex]!==opener){failedThrough[opener]=body.lastIndex;continue}
+token.lastIndex=body.lastIndex+1;
+}
 if(start>last)out+=esc(source.slice(last,start));
-const part=match[0];
-last=start+part.length;
+last=token.lastIndex;
+const part=source.slice(start,last);
 let type='keyword';
 const c0=part.charCodeAt(0);
 if(c0===34||c0===39||c0===96){type='string';}
@@ -72,6 +86,7 @@ window.__mdvuOnTOC?.(entries);
 };
 const wrapTables=()=>document.querySelectorAll('article table').forEach(table=>{if(table.parentElement?.classList.contains('table-wrap'))return;const wrapper=document.createElement('div');wrapper.className='table-wrap';table.replaceWith(wrapper);wrapper.append(table)});
 let highlightObserver=null,codeVisibilityObserver=null;
+const findCodeBlocks=new Set,deferredHighlights=new Set,heldCodeChunks=new Set;
 const canVirtualizeCode='IntersectionObserver'in window;
 document.documentElement.classList.add('mdvu-code-pending');
 const setCodeVisible=(chunk,visible)=>{
@@ -109,13 +124,27 @@ fragment.append(chunk);offset=end;
 code.replaceChildren(fragment);code.classList.add('mdvu-chunked');
 });
 if(canVirtualizeCode){
- codeVisibilityObserver=new IntersectionObserver(entries=>entries.forEach(entry=>{const chunk=entry.target;if(entry.isIntersecting)setCodeVisible(chunk,true);else if(window.getSelection()?.isCollapsed!==false&&!chunk.querySelector('.find-current'))setCodeVisible(chunk,false)}),diagramObserverOptions(diagramViewportMargin));
+ const visibility=codeVisibilityObserver=new IntersectionObserver(entries=>entries.forEach(({target,isIntersecting})=>{
+  if(visibility!==codeVisibilityObserver)return;
+  if(isIntersecting)setCodeVisible(target,true);
+  else if(window.getSelection()?.isCollapsed!==false){
+   if(target.querySelector('.find-current'))heldCodeChunks.add(target);
+   else setCodeVisible(target,false);
+  }
+ }),diagramObserverOptions(diagramViewportMargin));
  document.querySelectorAll('.mdvu-code-virtual').forEach(chunk=>codeVisibilityObserver.observe(chunk));
 }
 document.documentElement.classList.remove('mdvu-code-pending');
 const blocks=document.querySelectorAll('pre>code:not(.mdvu-chunked),.mdvu-code-chunk:not(.mdvu-code-virtual),.mdvu-code-content');
 if(!('IntersectionObserver'in window)){blocks.forEach(highlightOne);return}
-const observer=highlightObserver=new IntersectionObserver(entries=>entries.forEach(entry=>{if(entry.isIntersecting){observer.unobserve(entry.target);highlightOne(entry.target)}}),diagramObserverOptions(800));
+const observer=highlightObserver=new IntersectionObserver(entries=>entries.forEach(({target,isIntersecting})=>{
+if(!isIntersecting||observer!==highlightObserver)return;
+observer.unobserve(target);
+// Coloring replaces text nodes. Find needs those nodes for every hit in the
+// block, even when only a small window of matches is marked in the DOM.
+if(findCodeBlocks.size&&findCodeBlocks.has(target.closest('pre')))deferredHighlights.add(target);
+else highlightOne(target);
+}),diagramObserverOptions(800));
 blocks.forEach(block=>observer.observe(block));
 };
 // Mermaid measures temporary SVGs in its own document, independent of the reading DOM.
@@ -237,7 +266,9 @@ const pre=node.querySelector('pre');
 if(!pre){node.classList.remove('diagram-pending');delete node.__mdvuRendering;return}
 const renderer=node.dataset.renderer,rawSource=pre.textContent,source=cleanDiagramSource(rawSource,renderer),key=node.dataset.cacheKey;
 try{
-const selected=document.documentElement.dataset.theme;
+// A pending figure can outlive a system appearance change or theme command.
+// Render with the theme used to compute its key until the new article arrives.
+const selected=node.dataset.diagramTheme||document.documentElement.dataset.theme;
 const isDark=selected==='dark'||(selected==='system'&&matchMedia('(prefers-color-scheme:dark)').matches);
 let svg;
 if(nativeDiagrams()){svg=await renderNativeDiagram(renderer,source,isDark)}
@@ -523,7 +554,7 @@ function collectRuns(root,visitDiagram){
     const p=node.parentElement;
     if(!p||p.closest('script,style,.heading-anchor,.diagram-pending,.diagram-error')){block=null;continue}
     const parent=p.closest('p,h1,h2,h3,h4,h5,h6,li,td,th,div,section,summary,pre,blockquote,text')||p;
-    if(block!==parent){block=parent;groups.push({nodes:[],text:''})}
+    if(block!==parent){block=parent;groups.push({nodes:[],text:'',pre:parent.tagName==='PRE'?parent:null})}
     const group=groups.at(-1);
     group.nodes.push(node);
     group.text+=node.data;
@@ -557,6 +588,12 @@ function removeMarks(){
   }
   restoredNodes.length=0;
   findObserver.takeRecords();
+  // Scrolling away while a hit was current consumed its leave notification.
+  for(const chunk of heldCodeChunks){
+    codeVisibilityObserver?.unobserve(chunk);
+    codeVisibilityObserver?.observe(chunk);
+  }
+  heldCodeChunks.clear();
   if(activeFigure){
     const record=diagramSVGs.get(activeFigure);
     if(record)record.findActive=false;
@@ -568,6 +605,9 @@ function clearFind(){
   cancelReadingAnchor();
   removeMarks();
   findResults=[];hitCount=0;currentIndex=-1;
+  findCodeBlocks.clear();
+  for(const block of deferredHighlights)highlightObserver?.observe(block);
+  deferredHighlights.clear();
 }
 function searchFind(q){
   clearFind();
@@ -577,6 +617,7 @@ function searchFind(q){
     pattern.lastIndex=0;
     let hit=pattern.exec(group.text);
     if(!hit)continue;
+    if(group.pre)findCodeBlocks.add(group.pre);
     const offsets=[],start=hitCount;
     do{
       offsets.push(hit.index,hit.index+hit[0].length);

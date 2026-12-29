@@ -20,12 +20,12 @@ Alice -> Bob: Hello
     $Markdown = "# Target Heading`n`n<img id='smoke-img' src='image.png'>`n<img src='data:,bad' onerror='window.auditExecuted=true'>`n`n" + $Diagrams + ("sample paragraph`n`n" * 150000)
     $InputFile = Join-Path $TestDir "large note.md"
     [IO.File]::WriteAllText($InputFile, $Markdown)
-    $env:MDVU_GUI_SMOKE = "1"
     $ErrorLog = Join-Path $TestDir "stderr.log"
     $Info = [Diagnostics.ProcessStartInfo]::new()
     $Info.FileName = $Exe
     $Info.Arguments = '"' + $InputFile + '"'
     $Info.UseShellExecute = $false
+    $Info.EnvironmentVariables['MDVU_GUI_SMOKE'] = '1'
     $Info.RedirectStandardOutput = $true
     $Info.RedirectStandardError = $true
     $Info.StandardOutputEncoding = [Text.Encoding]::UTF8
@@ -52,6 +52,5 @@ Alice -> Bob: Hello
         Write-Host $Match.Value
     } finally { $Process.Dispose() }
 } finally {
-    Remove-Item Env:MDVU_GUI_SMOKE -ErrorAction SilentlyContinue
     Remove-Item $TestDir -Recurse -Force
 }

@@ -136,8 +136,15 @@ fn diagram(renderer: &str, theme: &str, source: &str, needs_engine: &mut bool) -
         )
     } else {
         *needs_engine = true;
+        // Lazy dispatch may run after the window theme changed, before the next
+        // document arrives. Render with the same resolved theme as this key.
+        let theme_attr = match theme {
+            "light" => r#" data-diagram-theme="light""#,
+            "dark" => r#" data-diagram-theme="dark""#,
+            _ => "",
+        };
         format!(
-            r#"<figure class="diagram diagram-pending" data-renderer="{renderer}" data-cache-key="{key}"><pre>{}</pre><div class="diagram-status">Rendering diagram…</div></figure>"#,
+            r#"<figure class="diagram diagram-pending" data-renderer="{renderer}" data-cache-key="{key}"{theme_attr}><pre>{}</pre><div class="diagram-status">Rendering diagram…</div></figure>"#,
             escape_html(source)
         )
     };
@@ -193,6 +200,7 @@ impl Headings {
             Event::Text(text) | Event::Code(text) if self.level.is_some() => {
                 self.text.push_str(text)
             }
+            Event::SoftBreak | Event::HardBreak if self.level.is_some() => self.text.push('\n'),
             Event::End(TagEnd::Heading(_)) => {
                 let Some(level) = self.level.take() else {
                     return;

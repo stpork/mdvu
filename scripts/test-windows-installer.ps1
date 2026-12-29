@@ -219,9 +219,9 @@ try {
     } finally { if (-not $Export.HasExited) { $Export.Kill() }; $Export.Dispose() }
     $OldScript = $env:MDVU_UI_SCRIPT
     $OldResult = $env:MDVU_UI_RESULT_FILE
-    $env:MDVU_UI_SCRIPT = Join-Path $Output "$Scope-switch.js"
-    $env:MDVU_UI_RESULT_FILE = Join-Path $Output "$Scope-switch.json"
-    Remove-Item $env:MDVU_UI_RESULT_FILE -ErrorAction SilentlyContinue
+    $SwitchScript = Join-Path $Output "$Scope-switch.js"
+    $SwitchResult = Join-Path $Output "$Scope-switch.json"
+    Remove-Item -LiteralPath $SwitchResult -ErrorAction SilentlyContinue
     $TargetJSON = ConvertTo-Json -InputObject $B -Compress
     @"
 (() => {
@@ -231,17 +231,19 @@ try {
   if (seen.length === 2) setTimeout(()=>window.ipc.postMessage('go_back'),100);
   if (seen.length === 3) window.ipc.postMessage('ui_test:'+JSON.stringify({seen,passed:seen.join(',')==='alpha,beta,alpha'}));
 })();
-"@ | Set-Content $env:MDVU_UI_SCRIPT -Encoding utf8NoBOM
+"@ | Set-Content -LiteralPath $SwitchScript -Encoding utf8NoBOM
     $Reader = $null
     try {
+        $env:MDVU_UI_SCRIPT = $SwitchScript
+        $env:MDVU_UI_RESULT_FILE = $SwitchResult
         $Reader = Start-Process $Exe -ArgumentList "`"$A`"" -PassThru
         $Timeout = [DateTime]::UtcNow.AddSeconds(35)
         while (-not $Reader.HasExited -and [DateTime]::UtcNow -lt $Timeout -and -not (Test-Path $env:MDVU_UI_RESULT_FILE)) { Start-Sleep -Milliseconds 100 }
         Assert-Test 'Installed WebView2 switches A to B and back' ((Get-Content $env:MDVU_UI_RESULT_FILE -Raw | ConvertFrom-Json).passed -eq $true)
     } finally {
-        if ($Reader) { if (-not $Reader.HasExited) { $Reader.Kill(); $Reader.WaitForExit() }; $Reader.Dispose() }
         $env:MDVU_UI_SCRIPT = $OldScript
         $env:MDVU_UI_RESULT_FILE = $OldResult
+        if ($Reader) { if (-not $Reader.HasExited) { $Reader.Kill(); $Reader.WaitForExit() }; $Reader.Dispose() }
     }
     Invoke-Msi "/x $ProductCode $ScopeProperties /qn /norestart /l*v `"$(Join-Path $Output "$Scope-uninstall.log")`""
     $InstallStarted = $false

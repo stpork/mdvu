@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run the native macOS UI on every Markdown fixture; retain checks, profiles and screenshots."""
-import argparse, csv, ctypes, hashlib, json, os, pathlib, platform, re, shutil, subprocess, time
+import argparse, csv, ctypes, hashlib, json, os, pathlib, platform, re, subprocess, tempfile, time
 root = pathlib.Path(__file__).resolve().parent.parent
 parser = argparse.ArgumentParser()
 parser.add_argument('binary', nargs='?', default='dist/mdvu.app/Contents/MacOS/mdvu')
@@ -87,18 +87,28 @@ def script_hash(name):
 results = {'binary':str(binary),'binarySha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'fixtureRoot':str(fixture_root),'macOS':platform.mac_ver()[0],'machine':platform.machine(),'warmPasses':args.warm_passes,'fixtures':[], 'memoryNote':'App RSS is sampled directly. WebKit RSS includes only processes newly created during this isolated fixture run; XPC services may have parent PID 1. Shared pages can be counted more than once.'}
 core = binary.parent.parent/'Frameworks/libmdvu_core.dylib'
 results['coreSha256'] = hashlib.sha256(core.read_bytes()).hexdigest() if core.exists() else None
+# SwiftPM resources and bundle-assets builds can change without relinking either binary.
+resources = binary.parent.parent / 'Resources'
+results['resourceSha256'] = {
+    file.relative_to(resources).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
+    for file in sorted(resources.rglob('*')) if file.is_file()
+} if binary.parent.name == 'MacOS' else {}
 results['runtimeManifest'] = json.loads((root/'scripts/runtime-assets/manifest.json').read_text())
 results['auditSha256'] = hashlib.sha256(ui_source.encode()).hexdigest()
 results['controls'] = args.controls
 results['reportOnly'] = report_only
 if args.resume and (output/'results.json').exists():
     previous = json.loads((output/'results.json').read_text())
-    if any(previous.get(key) != results[key] for key in ('binarySha256','coreSha256','runtimeManifest','warmPasses','auditSha256','controls','fixtureRoot','reportOnly')):
+    if any(previous.get(key) != results[key] for key in ('binarySha256','coreSha256','resourceSha256','runtimeManifest','warmPasses','auditSha256','controls','fixtureRoot','reportOnly')):
         raise SystemExit('Cannot resume: build or benchmark settings changed')
     for item in previous['fixtures']:
         key = item['fixture']
         if key not in requested or not item['passed'] or item.get('scriptSha256') != script_hash(key):
             continue
+        if not report_only:
+            image = output / (key[:-3].replace('/', '__') + '.png')
+            if item.get('screenshot') != str(image) or not image.is_file():
+                continue
         if item.get('fixtureSha256') == hashlib.sha256(requested[key].read_bytes()).hexdigest():
             results['fixtures'].append(item)
     # A fully reused subset never enters the body of the loop below.
@@ -112,12 +122,12 @@ for fixture in fixtures:
     check_script=output/(stem+'-check.js')
     check_script.write_text(audit_script(name))
     before = set(processes()); start = time.perf_counter()
-    cache = output/(stem+'-cache')
-    if cache.exists(): shutil.rmtree(cache)
-    env = dict(os.environ, MDVU_PROFILE='1', MDVU_CACHE_DIR=str(cache), MDVU_UI_SCRIPT=str(check_script), MDVU_UI_RESULT_FILE=str(diagnostic))
+    env = dict(os.environ, MDVU_PROFILE='1', MDVU_UI_SCRIPT=str(check_script), MDVU_UI_RESULT_FILE=str(diagnostic))
     env['MDVU_UI_REPORT_ONLY'] = '1' if report_only else '0'
     samples = []
-    with (output/(stem+'-stderr.log')).open('w') as log:
+    # Each launch needs a cold cache. Never remove a caller's existing directory.
+    with tempfile.TemporaryDirectory(dir=output, prefix='mdvu-cache-') as cache, (output/(stem+'-stderr.log')).open('w') as log:
+        env['MDVU_CACHE_DIR'] = cache
         process = subprocess.Popen([str(binary),'--theme','light','--snapshot',str(image),str(fixture)], stdout=log, stderr=log, env=env)
         while process.poll() is None and time.perf_counter()-start < 180:
             all_processes = processes(); own = all_processes.get(process.pid,{})

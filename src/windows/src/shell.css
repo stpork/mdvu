@@ -319,6 +319,11 @@
 /* Navigator Tree & List Items */
 .nav-item {
   display: flex;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
   align-items: center;
   gap: 6px;
   padding: 4px 6px;

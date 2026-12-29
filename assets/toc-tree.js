@@ -19,8 +19,15 @@ else caret.style.visibility='hidden';
 });
 append(roots,container,0);
 const items=()=>[...container.querySelectorAll('.toc-node')].filter(node=>!node.closest('[hidden]'));
-const focus=item=>{if(!item)return;container.querySelector('[tabindex="0"]')?.setAttribute('tabindex','-1');container.querySelector('[aria-selected="true"]')?.setAttribute('aria-selected','false');item.tabIndex=0;item.setAttribute('aria-selected','true');item.focus({preventScroll:true});item.querySelector('.toc-row').scrollIntoView({block:'nearest'});navigate(item.dataset.id)};
-const expand=(item,value)=>{const group=item.querySelector(':scope>[role="group"]');if(!group)return;item.setAttribute('aria-expanded',String(value));group.hidden=!value};
+const moveFocus=item=>{container.querySelector('[tabindex="0"]')?.setAttribute('tabindex','-1');item.tabIndex=0;item.focus({preventScroll:true})};
+const focus=item=>{if(!item)return;container.querySelector('[aria-selected="true"]')?.setAttribute('aria-selected','false');item.setAttribute('aria-selected','true');moveFocus(item);item.querySelector('.toc-row').scrollIntoView({block:'nearest'});navigate(item.dataset.id)};
+const expand=(item,value)=>{
+const group=item.querySelector(':scope>[role="group"]');if(!group)return;
+item.setAttribute('aria-expanded',String(value));
+// A disclosure click can hide the only tab stop. Keep the document in place.
+if(!value&&group.querySelector('[tabindex="0"]'))moveFocus(item);
+group.hidden=!value;
+};
 container.querySelector('.toc-node')?.setAttribute('tabindex','0');
 container.onclick=event=>{const item=event.target.closest('.toc-row')?.parentElement;if(!item)return;if(event.target.closest('.toc-expander'))expand(item,item.getAttribute('aria-expanded')!=='true');else focus(item)};
 container.onkeydown=event=>{

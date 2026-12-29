@@ -541,10 +541,14 @@ struct MarkdownParserTests {
     }
 
     @MainActor
-    @Test func documentWindowControllerToggles() {
+    @Test func documentWindowControllerToggles() throws {
         let fixture = Self.fixtureURL("test-light.md")
-        let profiler = StartupProfiler()
-        let controller = DocumentWindowController(url: fixture, directoryMode: false, options: .default, profiler: profiler)
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let controller = DocumentWindowController(url: fixture, directoryMode: false, options: .default,
+                                                  profiler: StartupProfiler(), defaults: defaults)
+        defer { controller.close() }
 
         // Full width toggle
         let initialFullWidth = controller.isFullWidth
@@ -1114,22 +1118,19 @@ struct MarkdownParserTests {
     }
 
     @MainActor
-    @Test func testThreePaneSplitLayout() {
+    @Test func testThreePaneSplitLayout() throws {
         let fixture = Self.fixtureURL("test-light.md")
-        let profiler = StartupProfiler()
-        let controller = DocumentWindowController(url: fixture, directoryMode: false, options: .default, profiler: profiler)
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let controller = DocumentWindowController(url: fixture, directoryMode: false, options: .default,
+                                                  profiler: StartupProfiler(), defaults: defaults)
 
         controller.window?.setFrame(NSRect(x: 100, y: 100, width: 1080, height: 760), display: true)
         controller.window?.layoutIfNeeded()
         let drop = controller.window?.contentView as? DropView
         let split = drop?.subviews.first as? NSSplitView
         #expect(split != nil)
-
-        defer {
-            UserDefaults.standard.removeObject(forKey: "layout.sidebarVisible")
-            UserDefaults.standard.removeObject(forKey: "layout.fileNavigatorVisible")
-            UserDefaults.standard.removeObject(forKey: "layout.fullWidth")
-        }
 
         // Ensure clean starting state regardless of UserDefaults
         if controller.isSidebarVisible { controller.toggleContents(nil) }
@@ -1203,16 +1204,15 @@ struct MarkdownParserTests {
     }
 
     @MainActor
-    @Test func testToolbarDepressedStatesAndBackForwardControls() {
+    @Test func testToolbarDepressedStatesAndBackForwardControls() throws {
         let fixture = Self.fixtureURL("test-light.md")
         let fixture2 = Self.fixtureURL("test-dark.md")
-        let profiler = StartupProfiler()
-        let controller = DocumentWindowController(url: fixture, directoryMode: false, options: .default, profiler: profiler)
-        defer {
-            UserDefaults.standard.removeObject(forKey: "layout.sidebarVisible")
-            UserDefaults.standard.removeObject(forKey: "layout.fileNavigatorVisible")
-            UserDefaults.standard.removeObject(forKey: "layout.fullWidth")
-        }
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let controller = DocumentWindowController(url: fixture, directoryMode: false, options: .default,
+                                                  profiler: StartupProfiler(), defaults: defaults)
+        defer { controller.close() }
 
         let toolbar = controller.window?.toolbar
         #expect(toolbar != nil)

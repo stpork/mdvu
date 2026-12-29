@@ -35,13 +35,14 @@ case "$TARGET" in
 esac
 
 echo "    Using cargo target: $TARGET"
+TARGET_DIR=${CARGO_TARGET_DIR:-"$ROOT/target"}
 if [ "$TARGET" = "x86_64-pc-windows-msvc" ]; then
     export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+crt-static"
 fi
 if [ "$TARGET" = "x86_64-pc-windows-msvc" ] && command -v cargo-xwin >/dev/null 2>&1; then
-    cargo xwin build --locked --release --config scripts/windows-release.toml -p mdvu-windows --bin mdvu --target "$TARGET"
+    cargo xwin build --locked --release --config scripts/windows-release.toml -p mdvu-windows --bin mdvu --target "$TARGET" --target-dir "$TARGET_DIR"
 else
-    cargo build --locked --release --config scripts/windows-release.toml -p mdvu-windows --bin mdvu --target "$TARGET"
+    cargo build --locked --release --config scripts/windows-release.toml -p mdvu-windows --bin mdvu --target "$TARGET" --target-dir "$TARGET_DIR"
 fi
 
 DIST_DIR="$ROOT/dist/windows"
@@ -49,7 +50,7 @@ rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"
 
 # Package only the release just built, never an older target or debug binary.
-EXE="$ROOT/target/${TARGET:+$TARGET/}release/mdvu.exe"
+EXE="$TARGET_DIR/$TARGET/release/mdvu.exe"
 
 validate_pe() {
     file_path="$1"

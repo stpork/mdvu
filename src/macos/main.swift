@@ -25,6 +25,12 @@ if [options.benchmark, options.outputTOC, options.outputPath != nil, options.for
 if options.snapshotPath != nil && (options.paths.count != 1 || options.isHeadless || options.benchmark) {
     fail("--snapshot requires one input file and cannot be combined with headless export")
 }
+if options.snapshotPath != nil, let path = options.paths.first {
+    let url = URL(fileURLWithPath: path)
+    if !url.hasDirectoryPath && !MarkdownDocument.isSupported(url: url) {
+        fail("unsupported input for --snapshot: '\(path)'")
+    }
+}
 if let output = options.outputPath ?? options.snapshotPath {
     for input in options.paths where input != "-" && CLIOptions.sameFile(input, output) {
         fail("output would overwrite the input document")

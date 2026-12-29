@@ -46,6 +46,7 @@
     file.classList.add('active');
     for (let folder = file.closest('.nav-folder-content'); folder; folder = folder.parentElement.closest('.nav-folder-content')) {
       folder.style.display = 'block';
+      folder.previousElementSibling.setAttribute('aria-expanded', 'true');
       folder.previousElementSibling.querySelector('.nav-arrow')?.classList.add('expanded');
     }
     file.scrollIntoView({block:'nearest'});
@@ -81,9 +82,9 @@
       flat.forEach(item => {
         const isAct = isMatch(item.path);
         const displayLabel = item.rel_path || item.name;
-        h += `<div class="nav-item nav-file ${isAct ? 'active' : ''}" data-path="${escHtml(item.path)}" title="${escHtml(item.path)}">
+        h += `<button type="button" class="nav-item nav-file ${isAct ? 'active' : ''}" data-path="${escHtml(item.path)}" title="${escHtml(item.path)}">
           ${ICON_DOC} <span class="nav-item-label">${escHtml(displayLabel)}</span>
-        </div>`;
+        </button>`;
       });
       container.innerHTML = h;
     } else {
@@ -93,18 +94,18 @@
           if (item.is_dir) {
             const expanded = depth === 0 || containsActive(item);
             h += `<div class="nav-folder">
-              <div class="nav-item nav-folder-header" title="${escHtml(item.path)}">
+              <button type="button" class="nav-item nav-folder-header" aria-expanded="${expanded}" title="${escHtml(item.path)}">
                 <span class="nav-arrow ${expanded ? 'expanded' : ''}">${ICON_ARROW}</span> ${ICON_FOLDER} <span class="nav-item-label">${escHtml(item.name)}</span>
-              </div>
+              </button>
               <div class="nav-folder-content" style="display:${expanded ? 'block' : 'none'}">
                 ${item.children ? buildTree(item.children, depth + 1) : ''}
               </div>
             </div>`;
           } else {
             const isAct = isMatch(item.path);
-            h += `<div class="nav-item nav-file ${isAct ? 'active' : ''}" data-path="${escHtml(item.path)}" title="${escHtml(item.path)}">
+            h += `<button type="button" class="nav-item nav-file ${isAct ? 'active' : ''}" data-path="${escHtml(item.path)}" title="${escHtml(item.path)}">
               <span style="width:12px;flex-shrink:0;"></span> ${ICON_DOC} <span class="nav-item-label">${escHtml(item.name)}</span>
-            </div>`;
+            </button>`;
           }
         });
         return h;
@@ -112,12 +113,14 @@
       container.innerHTML = buildTree(items, 0);
 
       container.querySelectorAll('.nav-folder-header').forEach(hdr => {
-        hdr.addEventListener('click', () => {
+        hdr.addEventListener('click', event => {
+          if (event.detail > 1) return;
           const content = hdr.nextElementSibling;
           const arrow = hdr.querySelector('.nav-arrow');
           if (content) {
             const isHidden = content.style.display === 'none';
             content.style.display = isHidden ? 'block' : 'none';
+            hdr.setAttribute('aria-expanded', String(isHidden));
             if (arrow) arrow.classList.toggle('expanded', isHidden);
           }
         });
@@ -222,12 +225,11 @@
 
   window.__mdvuSetTheme = (theme) => {
     document.documentElement.dataset.theme = theme;
-    window.__mdvuRenderDiagrams?.({ all: true });
   };
 
   window.__mdvuSetZoom = (zoomFactor, formattedLabel) => {
     const val = document.getElementById('mdvu-zoom-val');
-    if (val) val.value = formattedLabel || (Math.round(zoomFactor * 100) + '%');
+    if (val) val.defaultValue = val.value = formattedLabel || (Math.round(zoomFactor * 100) + '%');
     const outBtn = document.getElementById('btn-zoom-out');
     const inBtn = document.getElementById('btn-zoom-in');
     if (outBtn) outBtn.disabled = zoomFactor <= 0.105;
@@ -342,10 +344,7 @@
       window.ipc?.postMessage('article_ready:' + JSON.stringify({generation:payload.generation,browserMs:performance.now()}));
     }));
 
-    const findInput = document.getElementById('mdvu-find-input');
-    if (findInput && findInput.value.trim() && window.__mdvuFind) {
-      updateFindCount(window.__mdvuFind.search(findInput.value));
-    }
+    if (findInput?.value.trim()) runFind();
 
     requestAnimationFrame(() => {
       if (sequence !== updateSequence) return;
@@ -406,12 +405,10 @@
   zoomInput?.addEventListener('focus', () => zoomInput.select());
   zoomInput?.addEventListener('dblclick', () => window.ipc?.postMessage('zoom_reset'));
   zoomInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' || e.key === 'Escape') {
       e.preventDefault();
-      window.ipc?.postMessage('set_zoom:' + zoomInput.value);
-      zoomInput.blur();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
+      if (e.key === 'Escape') zoomInput.value = zoomInput.defaultValue;
+      // Blurring a changed text field emits the commit event once.
       zoomInput.blur();
     }
   });
@@ -470,13 +467,16 @@
     findInput?.select();
   };
 
-  window.__mdvuFindNext = () => {
-    if (window.__mdvuFind) updateFindCount(window.__mdvuFind.next());
-  };
-
-  window.__mdvuFindPrev = () => {
-    if (window.__mdvuFind) updateFindCount(window.__mdvuFind.previous());
-  };
+  function runFind() {
+    cancelFindDebounce();
+    if (window.__mdvuFind) updateFindCount(window.__mdvuFind.search(findInput.value));
+  }
+  function navigateFind(previous) {
+    if (findDebounceTimer !== null) return runFind();
+    if (window.__mdvuFind) updateFindCount(previous ? window.__mdvuFind.previous() : window.__mdvuFind.next());
+  }
+  window.__mdvuFindNext = () => navigateFind(false);
+  window.__mdvuFindPrev = () => navigateFind(true);
 
   findInput?.addEventListener('input', () => {
     cancelFindDebounce();
@@ -486,26 +486,13 @@
       updateFindCount({ count: 0, current: 0 });
       return;
     }
-    findDebounceTimer = setTimeout(() => {
-      findDebounceTimer = null;
-      if (window.__mdvuFind) {
-        updateFindCount(window.__mdvuFind.search(val));
-      }
-    }, 80);
+    findDebounceTimer = setTimeout(runFind, 80);
   });
 
   findInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (findDebounceTimer !== null) {
-        cancelFindDebounce();
-        if (window.__mdvuFind) updateFindCount(window.__mdvuFind.search(findInput.value));
-        return;
-      }
-      if (window.__mdvuFind) {
-        const res = e.shiftKey ? window.__mdvuFind.previous() : window.__mdvuFind.next();
-        updateFindCount(res);
-      }
+      navigateFind(e.shiftKey);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       cancelFindDebounce();
@@ -538,7 +525,7 @@
       findInput?.select();
     } else if (e.key === 'F3' || (ctrl && (e.key === 'g' || e.key === 'G'))) {
       e.preventDefault();
-      if (window.__mdvuFind) updateFindCount(e.shiftKey ? window.__mdvuFind.previous() : window.__mdvuFind.next());
+      navigateFind(e.shiftKey);
     } else if (ctrl && (e.key === 'o' || e.key === 'O')) {
       e.preventDefault();
       if (e.shiftKey) {
@@ -595,16 +582,18 @@
   });
 
   const media = matchMedia('(prefers-color-scheme:dark)');
-  const reportSystemTheme = () => window.ipc?.postMessage('system_theme:' + (media.matches ? 'dark' : 'light'));
-  media.addEventListener('change', reportSystemTheme);
-  reportSystemTheme();
+  const systemTheme = () => media.matches ? 'dark' : 'light';
+  const ready = () => {
+    window.ipc?.postMessage('shell_ready:' + systemTheme());
+    media.addEventListener('change', () => window.ipc?.postMessage('system_theme:' + systemTheme()));
+  };
   document.getElementById('mdvu-open-btn')?.addEventListener('click', () => window.ipc?.postMessage('trigger_open_file'));
   document.getElementById('mdvu-open-folder-btn')?.addEventListener('click', () => window.ipc?.postMessage('trigger_open_folder'));
 
   // Notify host once the DOM and app.js have initialized so on-demand runtimes can be injected reliably
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => window.ipc?.postMessage('shell_ready'));
+    document.addEventListener('DOMContentLoaded', ready, {once:true});
   } else {
-    window.ipc?.postMessage('shell_ready');
+    ready();
   }
 })();

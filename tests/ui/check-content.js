@@ -31,7 +31,14 @@ window.__mdvuProfileDiagrams=true;
     for (const figure of figures) {
       // Mount virtualized SVGs only to inspect their actual output, not to measure scroll speed.
       figure.scrollIntoView({block:'start', behavior:'instant'});
-      await frame(); await frame();
+      // A timer tick does not flush WebView2 intersection callbacks. Ask the reader to
+      // mount already rendered content for inspection. check-visible-diagrams.js
+      // independently exercises normal scrolling without snapshot preparation.
+      if (window.__mdvuHasDiagramSVG?.(figure) && !figure.querySelector('.diagram-content')?.shadowRoot?.querySelector('svg')) {
+        await window.__mdvuPrepareSnapshot();
+      } else {
+        await frame(); await frame();
+      }
       for (let retry=0; retry<10 && !figure.classList.contains('diagram-error') && !figure.querySelector('.diagram-content')?.shadowRoot?.querySelector('svg'); retry++) await frame();
       const svg = figure.querySelector('.diagram-content')?.shadowRoot?.querySelector('svg') || figure.querySelector('svg');
       const text = (svg ? [...svg.querySelectorAll('text,title,desc')].map(n=>n.textContent).join('\n') : figure.textContent || '').trim();

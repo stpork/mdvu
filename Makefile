@@ -93,10 +93,10 @@ clean:
 	rm -f "$(PROJECT_ROOT)"/*.bc "$(PROJECT_ROOT)/tests"/*.bc
 
 rust-all:
-	cargo build -p mdvu-core
+	cargo build --target-dir "$(PROJECT_ROOT)/target" -p mdvu-core
 
 rust-release:
-	cargo build --release -p mdvu-core
+	cargo build --release --target-dir "$(PROJECT_ROOT)/target" -p mdvu-core
 
 rust-test:
 	cargo test -p mdvu-core

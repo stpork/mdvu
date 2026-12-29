@@ -591,3 +591,33 @@ fn indented_code_does_not_extend_a_colon_admonition() {
         assert!(rest.contains("<p>After</p>"), "{}", doc.body);
     }
 }
+
+#[test]
+fn multiline_heading_keeps_the_browser_word_boundary() {
+    for separator in ["\n", "  \n", "\\\r\n"] {
+        let source = format!("First{separator}*second*\n===\n\n## First second\n");
+        let rendered = body(&source);
+        let toc = markdown_toc(&source, MarkdownDialect::Obsidian, false);
+        for entries in [&toc, &rendered.toc] {
+            assert_eq!(entries[0].title, "First\nsecond");
+            assert_eq!(entries[0].id, "first-second");
+            assert_eq!(entries[1].id, "first-second-1");
+        }
+    }
+}
+
+#[test]
+fn pending_diagram_carries_only_resolved_cache_themes() {
+    let source = "```mermaid\ngraph TD; ColdAudit-->Pending\n```";
+    for theme in ["light", "dark", "system", "auto"] {
+        let rendered = MarkdownParser::new(theme).render(source);
+        assert!(rendered.has_mermaid);
+        if matches!(theme, "light" | "dark") {
+            assert!(rendered
+                .body
+                .contains(&format!("data-diagram-theme=\"{theme}\"")));
+        } else {
+            assert!(!rendered.body.contains("data-diagram-theme"));
+        }
+    }
+}

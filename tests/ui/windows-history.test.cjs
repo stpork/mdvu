@@ -5,31 +5,31 @@ const vm = require('node:vm');
 
 function historyHarness() {
   const shell = fs.readFileSync('src/windows/src/shell.js', 'utf8');
-  const start = shell.indexOf('  const historyPositions = [];');
-  const end = shell.indexOf('  // Intercept article link clicks', start);
-  assert.ok(start >= 0 && end > start);
   const frames = [];
   const anchors = [];
   const reader = {
+    addEventListener() {},
     scrollTop: 0,
     scrollHeight: 4200,
     clientHeight: 200,
     scrollTo({top}) { this.scrollTop = top; },
   };
   const window = {
+    __mdvuBootstrap: {},
+    addEventListener() {},
     __mdvuScrollToFragment(fragment) {
       anchors.push(fragment);
       reader.scrollTop = 300;
       return true;
     },
   };
-  vm.runInNewContext(shell.slice(start, end), {
+  vm.runInNewContext(shell, {
     window,
     document: {
       getElementById: id => id === 'mdvu-main-content' ? reader : null,
       querySelector: () => null,
     },
-    renderVault() {}, selectVaultFile() {},
+    matchMedia: () => ({addEventListener() {}}),
     requestAnimationFrame: callback => frames.push(callback),
   });
   const flush = () => {
