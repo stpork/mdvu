@@ -1,168 +1,164 @@
-# Аудит MDVu · 26 декабря 2026
+# MDVu audit · December 26, 2026
 
-> Это исходный снимок аудита до исправлений. [Результаты по всем 83 пунктам](RESOLUTION.md) приведены отдельно.
+> **Historical baseline.** The observations below predate the fixes. See the [resolution record for all 83 items](RESOLUTION.md) for subsequent work, the [changelog](../../../CHANGELOG.md) for shipped versions and the [current reader guide](../../../README.md) for today's behavior.
 
-Проверена рабочая ветка `develop` от `eb515e1` (0.6.1), включая локальные изменения зависимостей. Для сайта проверена отдельная копия `stpork.github.io` от `382bb6e`. В приложении просмотрены общее ядро Rust, C ABI, Swift/AppKit/WebKit, Windows/WebView2, браузерный код, экспорт и сборка. На сайте проверены генератор страниц, данные галереи, сценарии и публикация Pages. Номера строк относятся к этой версии. Пути без префикса отсчитываются от корня MDVu.
+The application baseline was `develop` at `eb515e1` (0.6.1), with local dependency updates. The separate website checkout was at `382bb6e`. Source locations refer to those revisions. Paths are relative to the application root unless marked as website paths.
 
-**Решение по готовности.** Сначала исправить тихую потерю текста и искажение адресов в B01–B04. Затем синхронизировать ссылки и оглавление, проверить повторную загрузку и восстановление окон. До распространения новой сборки нужен нативный прогон Windows с WiX и WebView2. Выпущенная 0.6.1 осталась без изменений.
+The review covered the shared Rust engine, C ABI, Swift/AppKit/WebKit, Windows/WebView2, browser code, export and packaging. The website review covered page generation, gallery data, scripts and Pages. The 0.6.1 release remained unchanged.
 
-Зафиксировано **83 открытых пункта**. Из 29 пунктов корректности для 24 есть наблюдаемое поведение или воспроизведение отдельной функции, B22–B26 основаны на чтении кода. Остальное — 12 оптимизаций ресурсов, 12 упрощений, 12 гипотез ускорения и 18 улучшений. Отдельно описаны пять групп внесённых изменений F01–F05.
+**Decision at the time.** Address silent text loss and rewritten destinations in B01–B04 first. Align links and headings, then check reloads and window recovery. Native Windows verification with WebView2 and WiX was still required.
 
-В каждом разделе первые десять позиций задают приоритет. Буква B означает дефект или риск корректности, O — расход ресурсов, S — упрощение, P — скорость, U — улучшение поведения и контроля качества. Оценка учитывает ущерб читателю, частоту сценария, уверенность в результате и стоимость проверки. Строки с пометкой «код» требуют динамического подтверждения. Предложения O, S, P и U не прибавляются к числу воспроизведённых багов.
+| Evidence | Contents |
+| --- | --- |
+| [CLI reproducer](reproduce.py) and [observations](observations.json) | Captured behavior of individual inputs |
+| [Dependency inventory](dependencies.csv) | Locked versions and build tools on the audit date |
+| [Brave measurements](diagrams.csv) and [inspection script](inspect-diagrams.js) | Geometry checks for 80 examples |
 
-- [Воспроизводимые случаи для CLI](reproduce.py) и [результаты запуска](observations.json)
-- [Все зависимости из lock-файлов и версии инструментов сборки](dependencies.csv)
-- [Проверка 80 диаграмм в Brave](diagrams.csv)
+The 83 items comprise 29 correctness findings, 12 resource proposals, 12 simplifications, 12 performance hypotheses and 18 product or verification proposals. The first ten rows of each group reflect the original priorities. F01–F05 describe work performed during the review. The [original report](https://github.com/stpork/mdvu/blob/b0c43afb703e95323c94110264cd6ac4777f3fb1/docs/audits/2026-12-26/README.md) retains the full wording at that revision.
 
-## Ошибки и риски
+## Correctness and risk
 
-Номера B сохранены для сопоставления с результатами. P1 означает искажение документа, адреса или выбора файла. P2 означает локальную ошибку отображения, навигации или взаимодействия. P3 означает редкий случай либо недостаток диагностики. В примерах `\n` обозначает перевод строки. При рендеринге исходный Markdown на диске не менялся.
+Of the 29 findings, 24 had an observable example or function-level reproduction. B22–B26 came from code inspection and needed runtime confirmation. P1 covers changes to document content, destinations or file choice. P2 covers local display, navigation and interaction errors. P3 covers rare cases and diagnostics. In examples `\n` means a line break. Rendering did not modify the source Markdown on disk.
 
-| Место | ID | Проверка | Как воспроизвести и чем опасно | Где исправить и как проверить |
-|---:|---|---|---|---|
-| 1 | B01 · P1 | CLI | В `> first paragraph\n>\n> [!NOTE] header\n> second` из HTML полностью исчезает первый абзац. Рукописное `**MDVU-CALLOUT-TIP**` даёт тот же эффект. | `src/core/src/parser.rs:429–548` ищет начало цитаты в 200 байтах до маркера и заменяет всё содержимое. Распознавать тип заметки на границе блока. Проверить сохранность предыдущих абзацев с обеих сторон порога в 200 байт. |
-| 2 | B02 · P1 | CLI + Brave | `[TOC]\n# Next\n**bold**` и `$$x^2$$\n# Next\n**bold**` оставляют Markdown буквальным вплоть до пустой строки. В DOM нет заголовка, `--toc` возвращает пустой список. | `src/core/src/pipeline.rs:355–366,848–958` вставляет блочный HTML без завершающего разделителя. Формировать отдельные события либо закрывать HTML-блок с учётом вложенности списка. Проверить LF, CRLF и цитаты. |
-| 3 | B03 · P1 | CLI | `[ref]: https://example.org/~me~/index` превращает часть URL в `%3Csub%3Eme%3C/sub%3E`. Для открытого URL ссылка заканчивается на имени хоста. | `pipeline.rs:181–257,661–694` и `parser.rs:141–177,380`. Исключить определения ссылок и адреса из обработки нижних индексов. Проверить побайтовое совпадение обоих адресов и сохранение `H~2~O`. |
-| 4 | B04 · P1 | CLI | В `<pre>\n!!! note\n    keep\n</pre>` подменяются исходный текст, пробелы и разметка. Появляется HTML-комментарий. | `pipeline.rs:369–508` ведёт собственный учёт ограждений. Пропускать диапазоны сырого HTML и кода. Сравнить содержимое `pre` до и после. |
-| 5 | B21 · P1 | Rust | Каталог из `.draft.md` и `public.md`. Первый файл для открытия — скрытый черновик, дерево содержит только публичный документ. Подтверждено вызовами общего ядра, используемыми Windows. | `src/core/src/navigator.rs:155–185,250–278`, `src/windows/src/main.rs:1564–1566`. Использовать один фильтр для выбора и сканирования. Проверить также скрытый README и ссылки на файлы внутри каталога. |
-| 6 | B05 · P2 | CLI + Brave | Для `[[Other#My Header]]` получаем `Other.md#My%20Header`, для `[[#My Header]]` — `#my-header`. Поиск фрагмента с пробелом не находит обычный заголовок второй страницы. | `pipeline.rs:563–598`, `assets/app.js:396–400`. Сначала разрешать точный пользовательский ID, затем единый slug. Проверить переход и возврат между двумя файлами. |
-| 7 | B06 · P2 | CLI | В заголовке заметки есть inline-код. Следующая строка `body` попадает в заголовок, тело заметки пусто. | `pipeline.rs:258–259,518–533`, `parser.rs:514–536`. Конец фрагмента перед кодом принимается за конец строки. Разбирать полную строку, сохраняя вложенные элементы. |
-| 8 | B07 · P2 | CLI | Два маркера заметок внутри одной цитаты оставляют на экране служебное `MDVU-CALLOUT-TIP`. | `parser.rs:532–548` повторно ищет цитату в уже отделённом теле. Сохранить исходный маркер либо сформировать вторую заметку. Служебных строк в тексте быть не должно. |
-| 9 | B08 · P2 | CLI + Brave | В `$a<b>c$` сравнение превращается в HTML-тег `<b>`, формула не доходит до KaTeX. Вторая формула в той же строке работает. | `pipeline.rs:205–224,835–848`. Установить границы математического выражения до разделения по HTML. Проверить отображение символов сравнения и соседних настоящих тегов. |
-| 10 | B28 · P2 | CLI + Brave | В строке с ценами `$5`, `$10` и выражением `$x=2$` сканер отправляет в KaTeX весь фрагмент от первой цены до конца формулы. Это OPT-MATH-006 из `tests/fixtures/test-complete.md:5583`. | `pipeline.rs:848–907`. Не перескакивать через другие неэкранированные разделители в поиске закрывающего знака. Проверить, что цены остаются текстом, а x=2 даёт ровно одну формулу без ошибки. |
+| ID | Evidence and location | Observation and verification |
+| --- | --- | --- |
+| B01 · P1 | CLI · `src/core/src/parser.rs:429–548` | A late callout marker in `> first paragraph\n>\n> [!NOTE] header\n> second` removed the first paragraph. A literal `**MDVU-CALLOUT-TIP**` could do the same. Recognize markers at block boundaries and test paragraphs on both sides of the 200-byte lookback. |
+| B02 · P1 | CLI + Brave · `src/core/src/pipeline.rs:355–366,848–958` | After `[TOC]` or `$$x^2$$`, a following `# Next` and `**bold**` stayed literal until a blank line. The heading disappeared from both the DOM and `--toc`. Close the inserted HTML block and test LF, CRLF, lists and quotes. |
+| B03 · P1 | CLI · `pipeline.rs:181–257,661–694`, `parser.rs:141–177,380` | A reference to `https://example.org/~me~/index` acquired escaped subscript markup. A bare URL ended at the host. Protect destinations and definitions. Compare the exact URLs and keep `H~2~O` working. |
+| B04 · P1 | CLI · `pipeline.rs:369–508` | The admonition pass rewrote `!!! note` and indented text inside `<pre>`. Skip raw HTML and code ranges. Compare text, spacing and markup. |
+| B21 · P1 | Rust · `src/core/src/navigator.rs:155–185,250–278`, `src/windows/src/main.rs:1564–1566` | With `.draft.md` and `public.md`, the shared Windows selection logic opened the hidden file while the tree listed only the public one. Use the same filter and cover hidden READMEs and symlinks. |
+| B05 · P2 | CLI + Brave · `pipeline.rs:563–598`, `assets/app.js:396–400` | `[[Other#My Header]]` produced `Other.md#My%20Header` while the local link used `#my-header`. Resolve exact IDs before normalized slugs and test navigation back across files. |
+| B06 · P2 | CLI · `pipeline.rs:258–259,518–533`, `parser.rs:514–536` | Inline code in a callout title consumed the next body line. Parse the entire heading line, including nested elements. |
+| B07 · P2 | CLI · `parser.rs:532–548` | Two callout markers in one quote exposed `MDVU-CALLOUT-TIP`. Preserve the second marker as text or parse a separate block. Test nested quotes. |
+| B08 · P2 | CLI + Brave · `pipeline.rs:205–224,835–848` | In `$a<b>c$`, the comparison became an HTML tag and never reached KaTeX. Bound math before splitting HTML and test adjacent real tags. |
+| B28 · P2 | CLI + Brave · `tests/fixtures/test-complete.md:5583`, `pipeline.rs:848–907` | Prices `$5` and `$10` consumed a later `$x=2$` expression in OPT-MATH-006. Do not skip unescaped delimiters. Expect two literal prices and one valid expression. |
+| B09 · P2 | CLI · `pipeline.rs:585–592` | `[[Other.markdown]]` and `[[Other.mdown]]` gained a second extension. Use the shared extension set and test mixed case and extensionless names. |
+| B10 · P2 | CLI · `pipeline.rs:533–557` | PDF fragments and audio aliases became images. A width parameter leaked into the URL as `%7C200`. Split the path, fragment and options before deciding the element type. |
+| B11 · P2 | CLI · `pipeline.rs:510–605,614–683` | Escaping wiki links and CriticMarkup left generated markup in the output. Test one and two backslashes before the opener. |
+| B12 · P2 | CLI · `pipeline.rs:117–169,334–352` | A YAML header starting with `# help` selected Obsidian but exposed metadata as headings. Share the front matter parser between detection and display. |
+| B13 · P2 | CLI + Brave · `parser.rs:82–94,179–215`, `assets/app.js:35–45` | CLI and browser generated different IDs for `İSTANBUL`, Greek final sigma and `A[^n]`. Share Unicode, footnote and duplicate-heading cases. |
+| B14 · P2 | CLI + Brave · `parser.rs:179–235`, `assets/app.js:35–45` | Raw HTML and Markdown headings with identical text produced two browser IDs and one misleading CLI entry. Include both in a single ordering and duplicate counter. |
+| B15 · P2 | CLI + Brave · `assets/app.js:397,412`, `src/windows/src/gui_shell.rs:974–981` | `#percent%2520id` was decoded twice before matching `percent%20id`. Decode once. Test literal percent signs, spaces, non-Latin text, history and the browser fallback. |
+| B16 · P2 | CLI · `pipeline.rs:970–985`, `gui_shell.rs:969–978` | A literal `100%20Done` was treated as an escape and `Why?` as a query. Encode filenames separately from fragments. Check percent on both hosts and question marks on Mac. |
+| B17 · P2 | CLI · `pipeline.rs:265–267,355–366` | `<span>before</span>[TOC]<span>after</span>` produced nested paragraphs. Require true line boundaries on both sides. |
+| B18 · P3 | CLI · `parser.rs:285–298` | An anchor closed with `</a >` suppressed the next email autolink. Ignore whitespace around the closing tag name. Verify email inside and outside the link. |
+| B19 · P2 | CLI macOS · `src/macos/CLIOptions.swift:132–197`, `src/macos/main.swift:44–76` | `--toc first.md second.md` silently used one file. Combining `--benchmark` and `--toc` returned timings instead of JSON. Reject incompatible export modes and preserve multi-window GUI use. |
+| B20 · P3 | Mac CLI and Windows source · `src/macos/main.swift:53–68`, `src/windows/src/main.rs:248–258` | Invalid byte FF on stdin became U+FFFD on macOS while file input was strict. Exercise the same invalid sequence as a file and on stdin on both hosts. |
+| B22 · P2 | Windows source · `main.rs:1358–1397,1570–1576` | A 150 ms debounce carried no path or generation. Saving A and selecting B could reload B, especially with matching basenames. Capture the full path and generation and assert zero stale reloads. |
+| B23 · P2 | macOS source · `src/macos/UI/DocumentWindowController.swift:1252,1379–1381` | Losing WebContent after first load could leave no recovery path when `pendingFullLoad` was empty. Restore the current generation and scroll position once. Surface repeated failure. |
+| B24 · P2 | macOS source · `src/macos/Diagrams/DiagramRenderingService.swift:109–127` | A diagram process dying between jobs could leave its WebView alive. Simulate termination while idle and verify the next render uses a fresh view. |
+| B25 · P3 | macOS source · `src/macos/UI/VaultNavigator.swift:118–144` | The vault scan stopped at 5,000 Markdown files before sorting. Compare equivalent trees created in opposite orders. Sort before limiting or paginate. |
+| B26 · P3 | Rust source · `navigator.rs:562–580` | A partial SVG write left a temporary file. Clean up after both write and rename errors, then confirm repeated failures do not grow the directory. |
+| B27 · P3 | Node helper · `assets/diagram-output.js:15–20` | A synthetic Mermaid failure said `PlantUML rendering failed`. Report the actual engine and exercise both branches of the helper. |
+| B29 · P3 | Test code · `tests/ui/check-fixture.js:213` | The fixture matcher accepted [A, A] in place of [A, B]. Compare normalized error multisets and required messages. Include a negative test with B missing. |
 
-### Дополнительные находки
+The following proposals are historical experiments. Compare the same input, viewport, engines and cache state. Keep output equivalence separate from changes in resource use.
 
-| ID | Проверка | Наблюдение | Действие и контроль |
-|---|---|---|---|
-| B09 · P2 | CLI | `[[Other.markdown]]` и `[[Other.mdown]]` получают второе расширение `.md`. | `pipeline.rs:585–592`. Использовать набор `is_markdown_file`. Проверить все четыре расширения, смешанный регистр и имя без расширения. |
-| B10 · P2 | CLI | `![[file.pdf#page=2]]` и аудио с псевдонимом становятся изображениями. В URL картинки с шириной 200 уезжает `%7C200`. | `pipeline.rs:533–557`. Разделить путь, фрагмент и параметры до выбора тега. Для PDF и аудио получить ссылку, ширину не включать в имя. |
-| B11 · P2 | CLI | Обратная косая черта перед викиссылкой и CriticMarkup оставляет в тексте куски сгенерированного Markdown и HTML. | `pipeline.rs:510–605,614–683`. Учитывать чётность экранирования перед открывающим маркером. Проверить одну и две черты. |
-| B12 · P2 | CLI | При первой строке YAML `# help` выбирается Obsidian, но метаданные видны как заголовки help и dialect. | `pipeline.rs:117–169,334–352`. Одинаково трактовать ведущие комментарии при определении диалекта и выводе таблицы. |
-| B13 · P2 | CLI + Brave | У `# İSTANBUL`, `# ΟΣ`, `# A[^n]` идентификаторы CLI равны `i\u0307stanbul`, `οσ`, `a`. Браузер создаёт `istanbul`, `ος`, `a1`. Скопированный якорь может не работать. | `parser.rs:82–94,179–215`, `assets/app.js:35–45`. Передавать единый ID из ядра или сверять две реализации на общей таблице Unicode, сносок и дубликатов. |
-| B14 · P2 | CLI + Brave | Сырой HTML h1 и Markdown h1 с одинаковым текстом получают два ID в браузере. В `--toc` есть только один, он ведёт на первый, чужой заголовок. | `parser.rs:179–235`, `assets/app.js:35–45`. Согласовать включение HTML-заголовков в перечень и счётчик ID. |
-| B15 · P2 | CLI + Brave | Ссылка `#percent%2520id` на явный ID `percent%20id` проходит двойное декодирование. Вызов обработчика с уже декодированным ID возвращает false. | `assets/app.js:397,412` и `src/windows/src/gui_shell.rs:974–981`. Декодировать на одной границе. Проверить процент, пробел, кириллицу и возврат назад. Отдельно проверить стандартный переход браузера при отказе обработчика. |
-| B16 · P2 | CLI | Имя файла `100%20Done` сохраняет `%20` как escape, а `Why?` даёт `Why?.md`. После обработки ссылки выбирается другой путь. | `pipeline.rs:970–985`, `gui_shell.rs:969–978`. Кодировать буквальное имя отдельно от фрагмента. Знак вопроса проверять на macOS, процент на обеих системах. |
-| B17 · P2 | CLI | `<span>before</span>[TOC]<span>after</span>` даёт вложенные `<p>`. Токен посреди строки принят за отдельный блок. | `pipeline.rs:265–267,355–366`. Проверять реальные границы строк в исходнике, включая соседние HTML-теги. |
-| B18 · P3 | CLI | Пробел в закрывающем `</a >` отключает автоссылку для следующего email. | `parser.rs:285–298`. Сопоставлять имя тега независимо от пробелов. Внутренний адрес остаётся текстом, внешний получает mailto. |
-| B19 · P2 | CLI macOS | `--toc first.md second.md` успешно возвращает только first. `--benchmark --toc first.md` отдаёт строку времени вместо JSON. | `src/macos/CLIOptions.swift:132–197`, `src/macos/main.swift:44–76`. Для однодокументных и несовместимых режимов возвращать явную ошибку, сохранить мультиоткрытие GUI. |
-| B20 · P3 | CLI macOS + код Windows | Байт FF в stdin превращается в U+FFFD на Mac. Строгое чтение файла на Mac и `read_to_string` на Windows предполагают ошибку. | `src/macos/main.swift:53–68`, `src/windows/src/main.rs:248–258`. Определить общую политику UTF-8 и тестировать stdin и файл одной последовательностью байтов. |
-| B22 · P2 | Код Windows | Уведомление с таймером 150 мс не хранит путь или поколение. Изменение A и быстрый переход на B могут перезагрузить уже B. Сравнение только имени дополнительно смешивает одноимённые документы. | `main.rs:1358–1397,1570–1576`. Сохранить путь и поколение до debounce. Тест должен показать ноль обновлений B после сохранения A. |
-| B23 · P2 | Код macOS | После завершения первичной навигации обработчик смерти процесса WebKit ничего не делает, если `pendingFullLoad` пуст. Возможна потеря уже открытого окна чтения. | `src/macos/UI/DocumentWindowController.swift:1252,1379–1381`. Проверить выход WebContent после первого чтения. Однократно восстановить актуальное поколение и позицию, при повторе показать ошибку. |
-| B24 · P2 | Код macOS | Если процесс диаграмм завершится между заданиями, `finish` вернётся до освобождения мёртвого renderer. Следующее задание может попасть в старый WebView. | `src/macos/Diagrams/DiagramRenderingService.swift:109–127`. Проверить завершение без active до таймера очистки и повторный запрос. Освобождать view даже при отсутствии задания. |
-| B25 · P3 | Код macOS | `scanFiles` прекращает перечисление на 5000-м Markdown до сортировки. Состав выдачи зависит от порядка файловой системы. | `src/macos/UI/VaultNavigator.swift:118–144`. Определить порядок до ограничения либо выдавать страницы. Проверить на двух деревьях одинакового состава и разного порядка создания. |
-| B26 · P3 | Код ядра | При частичной ошибке `fs::write` временный SVG остаётся в каталоге. Очистка есть только после неудачного rename. | `navigator.rs:562–580`. Использовать временный файл с автоматической очисткой. На искусственной ошибке записи каталог не должен расти. |
-| B27 · P3 | Node, вспомогательный API | Проверяющий код для синтетической ошибки Mermaid выдаёт `PlantUML rendering failed`. Сейчас два основных вызова используют только PlantUML. | `assets/diagram-output.js:15–20`. Подставлять имя текущего движка. Добавить проверку текста исключения для обоих вариантов. |
-| B29 · P3 | Код тестов | В `tests/ui/check-fixture.js:213` набор ошибок [A, A] удовлетворяет ожиданию [A, B] из-за одинакового количества и повторного поиска через some. | Сравнить мультимножества нормализованных источников с учётом обязательных сообщений. Добавить отрицательный тест с пропавшим B. |
+## Size, memory and disk proposals
 
-## Оптимизации размера, памяти и диска
+| ID | Location | Observation and verification |
+| --- | --- | --- |
+| O01 | `src/core/src/navigator.rs:443–580` | The memory cache capped 128 entries at 16 MiB, while disk limits applied per file. Prune by volume and age. Measure 10,000 edits across engine versions and retain recent SVGs. |
+| O02 | `src/core/src/template.rs:27–75` | Avoid copying a multi-megabyte `extra_scripts` string. Reserve the final output buffer and write directly. Compare peak export memory and HTML structure. |
+| O03 | `src/core/src/ffi.rs:201–246`, `src/macos/RustBridge/MdvuCoreBridge.swift:246–289` | The ABI kept body and TOC JSON alive for HTML-only export. Request only needed fields through a compatible new entry point. Check RSS and ensure the unused TOC is never serialized. |
+| O04 | `src/core/src/assets.rs:103–122` | Avoid retaining raw Mermaid, escaped Mermaid and intermediate JSON at once. Escape into the destination and compare first and repeated exports without changing lazy native loading. |
+| O05 | `assets/app.js:473–530` | Common Find terms mounted every matching SVG and created many marks. Keep ranges and highlight a window around the active match. Check exact counts, DOM size and memory for a single letter. |
+| O06 | `src/core/src/navigator.rs:535–559` | Copying a whole SVG under the cache lock extends lock time. Share immutable strings with `Arc<str>` and copy out after unlocking. Measure repeated diagrams. |
+| O07 | `src/core/src/parser.rs:255,297–369` | Stream ordinary code through the HTML writer and buffer only special languages. Test a large block followed by 1,000 short ones to detect retained capacity. |
+| O08 | `src/windows/src/main.rs:410–423`, `assets/diagram-renderer.js:18` | Two queued items plus one active item still allow large payloads. Align JS and Rust limits in bytes. Check multilingual SVG near the limit and keep the reader responsive. |
+| O09 | `src/core/src/navigator.rs:519–532` | Check byte length before allocating a lowercase SVG copy. Preserve validation and compare an ordinary cache hit with a 10 MB or larger input. |
+| O10 | `src/macos/UI/VaultNavigator.swift:118–144,367–374` | Replace two 5,000-entry arrays with bounded selection and explicit priorities. Try 5,000 diagrams before 5,000 notes and check B25 ordering. |
+| O11 | `assets/app.js:127–129` | Keep full timing history for profiling and bounded aggregates for normal reading. Measure a long sequence of file switches. |
+| O12 | `src/core/src/pipeline.rs:848–868` | Compare lists of candidate closing delimiters with compact offsets or byte cursors. Require fewer allocations and linear behavior on unclosed math. |
 
-Все пункты ниже являются предложениями. Чтобы сравнить результат, фиксировать один и тот же документ, размер окна, набор движков и состояние кэша. Приоритет отражает ожидаемую пользу. Фактические изменения размеров приведены отдельно.
+## Simplification proposals
 
-| Место | Место в коде и причина затрат | Предлагаемое изменение и критерий |
-|---:|---|---|
-| O01 | `src/core/src/navigator.rs:443–580`. В памяти есть предел 16 МиБ / 128 элементов. На диске проверяется размер отдельного файла, старые версии движков продолжают занимать место. | Ввести фоновую очистку по объёму и давности. Измерить занимаемое место после смены версий и 10 тысяч правок, сохранять недавно использованные SVG. |
-| O02 | `src/core/src/template.rs:27–75`. Строка `extra_scripts` содержит мегабайты JavaScript, которые затем копируются в итоговый HTML. | Рассчитать ёмкость конечного буфера и писать скрипты сразу туда. Измерить пиковую память автономного экспорта каталога и сверить структуру HTML. |
-| O03 | `src/core/src/ffi.rs:201–246`, `src/macos/RustBridge/MdvuCoreBridge.swift:246–289`. CLI экспорту нужен HTML, а объект также удерживает body и JSON оглавления, который копируется в Swift. | Добавить выбор выходных полей для нового ABI, сохранив старые точки входа. На длинном документе проверить пик RSS и отсутствие сериализации невостребованного TOC. |
-| O04 | `src/core/src/assets.rs:103–122`. Для экспорта остаются два статических экземпляра Mermaid, исходный и экранированный, плюс промежуточный JSON. | Для одноразового экспорта экранировать в конечный поток. Профилировать первый и повторный экспорт отдельно, сохранить ленивое получение исходника для native worker. |
-| O05 | `assets/app.js:473–530`. Частый термин монтирует все подходящие SVG и создаёт отдельные mark/tspan для каждого вхождения. | Хранить диапазоны и подсвечивать окно текущего результата. Контролировать число DOM-узлов и память при поиске одной буквы, сохранить точный счётчик. |
-| O06 | `src/core/src/navigator.rs:535–559`. Попадание в RAM-кэш клонирует всю строку SVG под блокировкой, чтение диска также копируется в память. | Разделить владение через `Arc<str>` внутри процесса и писать в выходной буфер после освобождения блокировки. Сравнить объём копирования на повторяющихся графах. |
-| O07 | `src/core/src/parser.rs:255,297–369`. Обычный блок кода одновременно занимает вход, буфер кода, экранированную строку и сформированный HTML. `clear` сохраняет максимальную ёмкость. | Стримить обычный код через HTML writer, буферизовать только специальные языки. Проверить большой первый блок и тысячу коротких следующих. |
-| O08 | `src/windows/src/main.rs:410–423`, `assets/diagram-renderer.js:18`. Два элемента в канале и один в обработке ограничивают количество, но размер одного SVG измеряется в JS-кодовых единицах, в Rust — байтами. | Согласовать байтовый предел и не отправлять неподходящие данные в очередь кэша. Измерить пик на многоязычном SVG около предела и проверить, что чтение остаётся доступным. |
-| O09 | `src/core/src/navigator.rs:519–532` создаёт копию всей строки в нижнем регистре до проверки длины. | Перенести ограничение байтов в начало, оставить существующую проверку содержимого. Замерить аллокации на ≥10 МБ и на обычном попадании в кэш. |
-| O10 | `src/macos/UI/VaultNavigator.swift:118–144,367–374`. Есть отдельные массивы Markdown и диаграмм до 5000 каждый, объединение, сортировка и создание объектов модели. | Единый ограниченный отбор с зафиксированной политикой приоритета. Проверить пик при 5000 диаграмм до первых 5000 Markdown и соответствие B25. |
-| O11 | `assets/app.js:127–129`. Для каждого нативного ответа накапливается объект времени вплоть до сброса. Аудитам нужны все записи, обычному чтению редко нужен журнал. | Включать полные данные при профилировании. Для обычного окна оставить ограниченный буфер и агрегаты. Проверить долгую сессию смены файлов. |
-| O12 | `src/core/src/pipeline.rs:848–868`. Для формул строятся коллекции позиций потенциальных закрывающих разделителей. | Сравнить текущий вариант с курсорами по байтам или компактными смещениями. Принимать только при снижении аллокаций и сохранении линейного времени на незакрытых формулах. |
+| ID | Location | Observation and verification |
+| --- | --- | --- |
+| S01 | `src/core/src/pipeline.rs:518–532`, `parser.rs:429–550` | Replace the HTML round trip and synthetic markers with structured callout events. Test B01, B06, B07 and nested quotes first. |
+| S02 | `src/core/src/lib.rs:33–125`, `ffi.rs:127–246` | Group positional flags in Rust `RenderOptions`. Keep existing ABI wrappers and test an older client. |
+| S03 | `src/windows/src/gui_shell.rs:4–1250`, `tests/ui/windows-find.test.cjs:6–9` | Extract Windows HTML, CSS and JavaScript from the Rust string. Send initial state as JSON and test imported functions instead of source delimiters. |
+| S04 | See linked evidence | Separate navigation generations and zoom from the 2,313-line window controller. Complete B before A and cancel a pending load. |
+| S05 | See linked evidence | Split export, file watching and result application out of the 2,321-line Windows entry point. Remove unused parameters from `update_webview_document` and build each step with MSVC. |
+| S06 | `src/core/src/navigator.rs:24–56`, `src/macos/CLIOptions.swift:37–63` | Use one list for diagram languages, file associations and dialogs across hosts. Check BOM handling and fences containing tildes. |
+| S07 | `assets/app.js:196–204`, `assets/diagram-renderer.js:10–13` | Share Mermaid initialization between native and export paths. Compare background, limits, ELK and light → dark → light. |
+| S08 | `src/core/src/template.rs:45–75`, `src/macos/Rendering/HTMLDocument.swift:4–25` | Share the HTML skeleton and compare normalized DOM. Preserve differences in base URL, nonce and native handlers. |
+| S09 | `src/core/src/navigator.rs:282–334`, `DocumentWindowController.swift:71` | Cover fractional zoom, typed percentages, bounds and steps with shared examples before consolidating the rules. |
+| S10 | `assets/app.js:565–566` | Give cancellation, observer cleanup and reinitialization named lifecycle functions. After ten document swaps each handler should run once. |
+| S11 | `src/core/src/pipeline.rs:369–508` | Replace admonition flags with explicit states and one finish operation at line boundaries and EOF. Test mixed fences and indentation. |
+| S12 | `scripts/test-macos-system.py:93–100`, `tests/ui/check-content.js:40–51` | Share fixture IDs and expected results across Python, JavaScript and both native hosts. Detect missing, duplicate and unexpected IDs. |
 
-## Упрощения
+Change one variable per experiment. Keep reference HTML and report p50 and p95 on the same machine. Parser time and window startup measure different intervals.
 
-| Место | Что усложняет поддержку | Изменение с проверкой эквивалентности |
-|---:|---|---|
-| S01 | `src/core/src/pipeline.rs:518–532`, `parser.rs:429–550`. Синтетические строки превращаются в HTML, который затем вручную разбирается обратно. | Структурировать заметку как событие с заголовком, телом и состоянием раскрытия. Удалять обратный поиск только с тестами B01, B06, B07 и вложенных цитат. |
-| S02 | `src/core/src/lib.rs:33–125`, `ffi.rs:127–246`. Несколько уровней функций с позиционными флагами мешают проверять комбинации. | Ввести именованный `RenderOptions` внутри Rust. Сохранить публичные ABI-обёртки и проверить старого клиента. |
-| S03 | `src/windows/src/gui_shell.rs:4–1250` содержит разметку, CSS и JS внутри Rust-строки. `tests/ui/windows-find.test.cjs:6–9` полагается на текстовые границы. | Вынести статические ресурсы в подключаемые файлы, передавать начальное состояние одним JSON. Убрать удвоенные фигурные скобки и тестировать импортируемые функции. |
-| S04 | `src/macos/UI/DocumentWindowController.swift` объединяет загрузку, восстановление, zoom, меню, панели, снимки и обработку WebKit в 2313 строках. | Выделить управление поколениями навигации и отдельную модель масштаба. Зафиксировать поведение при порядке ответов B → A и отмене загрузки. |
-| S05 | `src/windows/src/main.rs` содержит 2321 строку от CLI до Win32-меню и событий WebView. | Начать с самостоятельных модулей экспорта, наблюдения за файлом и применения результата. Убрать неиспользуемые параметры webview/window из `update_webview_document` на строках 807–844. Проверять каждый перенос сборкой MSVC. |
-| S06 | `src/core/src/navigator.rs:24–56` и `src/macos/CLIOptions.swift:37–63` повторяют расширения и преобразование одиночных диаграмм. | Определить один перечень языков и проверять зарегистрированные расширения, диалоги и оба хоста по нему. Сверить BOM и ограждения из тильд. |
-| S07 | `assets/app.js:196–204` и `assets/diagram-renderer.js:10–13` дважды определяют конфигурацию Mermaid и выбор темы. | Один инициализатор в точке сборки Mermaid для обоих контекстов. Сравнить фон, лимиты, ELK и смену light → dark → light. |
-| S08 | `src/core/src/template.rs:45–75` и `src/macos/Rendering/HTMLDocument.swift:4–25` независимо строят каркас HTML. | Выделить общие константы и тест канонизированного DOM. Сохранить различия base URL, nonce и подключения нативных обработчиков. |
-| S09 | `src/core/src/navigator.rs:282–334` и `DocumentWindowController.swift:71` дублируют правила масштаба. | Общие табличные примеры для дробных значений, ввода процентов, границ и шага. Затем оставить одну реализацию либо сгенерированные константы. |
-| S10 | `assets/app.js:565–566` сводит отмену, очистку наблюдателей, подписки и повторную инициализацию в две длинные строки. | Разнести по именованным функциям жизненного цикла. После десяти подмен документа каждый обработчик должен вызываться один раз. |
-| S11 | `src/core/src/pipeline.rs:369–508` ведёт локальные флаги, счётчики и макрос завершения admonition. | Описать состояния перечислением с единой операцией завершения на другой строке и в конце файла. Проверить смешанные ограждения и отступы. |
-| S12 | `scripts/test-macos-system.py:93–100` и `tests/ui/check-content.js:40–51` отдельно определяют состав и обязательность примеров. | Описать перечень и допустимый результат в общей схеме для macOS и Windows. Проверять отсутствие пропущенных, задвоенных и незапланированных ID. |
+## Performance hypotheses
 
-## Скорость
+| ID | Location | Observation and verification |
+| --- | --- | --- |
+| P01 | `src/windows/src/main.rs:1142–1160` | The Windows worker scanned six directory levels before sending DocumentReady. Deliver the document first and send a generation-bound tree later. Time the first readable frame on 10,000 files and a network folder. |
+| P02 | `src/core/src/pipeline.rs:181–257,322–331,361,518,670,840` | TOC, wiki, math and extensions caused repeated Markdown passes. Count parser calls, combine compatible transforms and preserve offsets. Compare mixed and heavy medians and rerun B01–B18. |
+| P03 | `src/windows/src/main.rs:538–558,878–888`, `gui_shell.rs:919–925` | Switching files rebuilt an unchanged Windows tree. Send a revision and selected path. Measure IPC bytes and latency over 100 switches, including a root change. |
+| P04 | `src/macos/UI/VaultNavigator.swift:61,147–177,434–451,478–505` | On Mac, opening tree nodes still read directories synchronously. Load children asynchronously with cancellation. Measure the longest main-thread pause on a remote folder. |
+| P05 | `assets/app.js:242–258` | Diagram scheduling repeatedly queried layout for shared containers. Reuse IntersectionObserver results and two priority queues. Count geometry reads and time the first visible diagram after a jump to the end. |
+| P06 | `assets/app.js:461–530` | Find rebuilt text groups for every keystroke. Reuse a generation-bound index of unchanged blocks and measure time to match count while preserving search across inline markup. |
+| P07 | `src/core/src/pipeline.rs:369–508` | A literal `!!!` in prose caused all lines to be serialized. Allocate only after the first actual admonition and compare plain prose with a document containing real blocks. |
+| P08 | `src/macos/CLIOptions.swift:54–60`, `src/core/src/navigator.rs:39–48` | Replace split strings and grapheme iteration with a UTF-8 scan for the longest run of tildes. Compare large standalone inputs and embedded fence characters. |
+| P09 | `assets/app.js:35–45` | Use textContent for simple headings instead of cloning nodes. Measure 10,000 headings and check IDs with images and footnotes. |
+| P10 | `src/windows/src/main.rs:1142–1160` | A superseded read and scan continued after selection changed. Recheck ownership between read, parse and scan. Switch Heavy → Light → Light and validate the last document and history. |
+| P11 | `assets/app.js:457–460` | Compare repeated Unicode class searches with a lazy map for short queries and long pasted text. Account for first-use cost and memory. |
+| P12 | `src/core/src/navigator.rs:227–247` | Confirm the tree flattening sort is on a hot path before caching lowercase keys. Count conversions and compare mixed-case ordering. |
 
-Здесь перечислены проверяемые гипотезы. Для каждой менять один параметр, сохранять эталонный HTML и вести p50/p95 на одной машине. Нельзя переносить время парсинга в оценку времени открытия окна.
+## Product and verification proposals
 
-| Место | Потенциальная задержка | Эксперимент и метрика |
-|---:|---|---|
-| P01 | `src/windows/src/main.rs:1142–1160`. После чтения документа рабочий поток обходит дерево глубиной до 6 перед отправкой DocumentReady. | Отправлять документ немедленно, дерево — отдельным результатом с поколением. Замерить первый читаемый кадр на 10 тысячах файлов и на сетевом каталоге. |
-| P02 | `src/core/src/pipeline.rs:181–257,322–331,361,518,670,840`. При сочетании TOC, wiki, формул и расширений повторяются проходы Markdown. | Считать вызовы парсера. Объединять совместимые преобразования в одном проходе с правильными смещениями. Сравнить медианы на mixed и heavy, проверить B01–B18. |
-| P03 | `src/windows/src/main.rs:538–558,878–888`, `gui_shell.rs:919–925`. Смена файла без preserveScroll повторно шлёт и перестраивает неизменное дерево. | Передавать номер ревизии и только выбранный путь. Сравнить объём IPC и задержку 100 переключений, включая смену корня. |
-| P04 | `src/macos/UI/VaultNavigator.swift:61,147–177,434–451,478–505`. Список уже сканируется в фоне, но раскрытие узлов дерева синхронно читает каталог. | Собирать детей асинхронно с отменой и обновлять конкретный узел. Измерять длиннейшую паузу главного потока при раскрытии удалённой папки. |
-| P05 | `assets/app.js:242–258`. Поиск видимой работы перебирает очередь с вызовами getBoundingClientRect, включая повторные чтения общего контейнера. | Использовать результаты IntersectionObserver и две очереди приоритета. Считать чтения геометрии и задержку первой видимой диаграммы при резком переходе в конец. |
-| P06 | `assets/app.js:461–530`. Каждый ввод очищает разметку, нормализует узлы и заново собирает группы текста. | Переиспользовать индекс неизменившихся блоков в пределах поколения. Замерить задержку клавиша → количество совпадений, обязательно сохранить поиск через смену форматирования. |
-| P07 | `src/core/src/pipeline.rs:369–508`. Одно `!!!` в прозе запускает сериализацию всех строк, даже когда блок не открыт. | Отложить выделение буфера до первого действительного блока. Сравнить файл с восклицанием в конце и без него, контролировать точность переводов строк. |
-| P08 | `src/macos/CLIOptions.swift:54–60` и `src/core/src/navigator.rs:39–48` ищут максимальную серию тильд разбиением строки. | Быстрый обход UTF-8 без массива подстрок и без обхода графем. Сравнить открытие 1 МБ DOT с тильдами и без, проверить безопасную длину синтетической ограды. |
-| P09 | `assets/app.js:35–45`. Для вычисления имени клонируется каждый заголовок, даже когда заменять изображения нечем. | Быстрый путь textContent для простых заголовков. На 10 тысячах заголовков измерить время построения TOC и проверить ID с изображениями и сносками. |
-| P10 | `src/windows/src/main.rs:1142–1160`. Очередь объединяет ожидающие запросы, но длительное текущее чтение и сканирование продолжаются после нового выбора. | Проверять актуальность между чтением, разбором и обходом дерева. Сценарий heavy → light → light должен быстро показать последний файл и сохранить историю. |
-| P11 | `assets/app.js:457–460` вызывает indexOf и поиск границ класса на каждый символ запроса в длинной строке Unicode. | Сравнить ленивую карту классов и текущий алгоритм на коротких запросах и вставке длинного текста. Учитывать стоимость и память первого поиска. |
-| P12 | `src/core/src/navigator.rs:227–247`. `flatten_vault_tree` приводит строки к нижнему регистру внутри компаратора. | Применить ключи сортировки с кэшированием после подтверждения вызова на горячем пути. Сравнить число преобразований и порядок имён с разным регистром. Низкий приоритет при редком использовании. |
+| ID | Location | Observation and verification |
+| --- | --- | --- |
+| U03 | `tests/ui/check-content.js:25–51` | SVG existence missed clipping in D051 and D091. After mounting, check label bounds within 1 CSS px. Check expected words in D028, D032, D051, D077, D079 and D091. Keep screenshots for complex shapes. |
+| U04 | `tests/ui/check-content.js:50–56` | Require valid formulas and required images to pass. List intentional KaTeX failures separately and test a missing image. |
+| U05 | `scripts/test-macos-system.py:74–100` | A resumed audit could reuse obsolete expectations and results outside the new filter. Fingerprint the final script per document and the selected list. Change one expectation and verify selective rerun. |
+| U06 | `src/core/src/template.rs:27–46` | Standalone exports could silently omit an unavailable engine. Test removal of a required resource from a copy of the app. Plain text must remain exportable. |
+| U07 | `scripts/release-assets.py:87–94` | Validate uploaded GitHub digests and complete inventory against the local manifest. An equal-length mismatch must keep the release in draft. |
+| U08 | `.github/workflows/ci.yml:37,48,154,171` | Record rustc, Swift, SDK, WebView2, WiX and package versions. Pin release tooling and separately exercise the current stable channel. |
+| U09 | `scripts/update-renderer-assets.py:11–20` | Validate Node and npm before updating renderers. Rebuild from clean dependencies and explain each manifest and compressed-file change. |
+| U10 | `src/windows/src/main.rs:612–626` | Windows ignored watch and unwatch errors. Show a discreet indicator, test directory replacement and retain manual reload. |
+| U11 | `src/windows/src/main.rs:579–589` | A failed WebView update could advance history. Require acknowledgment for the selected generation, record failure without document contents and retry only the active file. |
+| U12 | `src/macos/Diagrams/DiagramRenderingService.swift:27–33`, `src/windows/src/diagram_worker.rs:38–47` | Distinguish invalid requests, busy workers and oversized diagrams. Preserve the source and retry only when busy. Check diagnostics around one million bytes. |
+| U01 | `src/core/src/pipeline.rs:139–169` | A YAML tag sequence hid the entire header, including scalar dialect. Document the subset or preserve unknown fields while extracting scalars. Test comments and multiline values. |
+| U02 | `pipeline.rs:614–686` | CriticMarkup containing a link retained literal markers. Define nesting rules and preserve both link text and destination. |
+| U13 | Website · `scripts/build.py:265–284` | The gallery estimated card heights at 340 px. Measure row imbalance and horizontal scrolling in both languages at 360, 390, 768, 1024, 1280, 1440 and 1920 px, at breakpoints and with enlarged text. |
+| U14 | Website · `scripts/check.py:56–68,219–224` | Add label geometry checks to structural and hash checks. Test the direct SVG, preview and modal in both themes. Save browser version and bounds and check keyboard access. |
+| U15 | Website · `mdvu/assets/site.js:49–64` | The clipboard fallback assumed a code element and Selection. Test every button with clipboard access allowed and denied. Compare the entire Markdown including fences and report missing targets accessibly. |
+| U16 | `packaging/homebrew/mdvu.rb.template:2` | Replace the example cask version 0.4.0 with a placeholder. Check the generated cask against version.txt and the ZIP before drawing conclusions about the deployed tap. |
+| U17 | `scripts/build-windows.ps1:139` | The old `stpork.mdvu` template specified manifest schema 1.6.0. Validate generated WinGet metadata and package URL on Windows. Check client compatibility before changing the schema. |
+| U18 | `scripts/test-cli.py:98–159` | Four Windows-only export, permission and lock tests were outside cross-compilation. Run both MSI scopes, WebView2 launch, export, A → B → A, lock, uninstall and reinstall against the exact release commit. |
 
-## Улучшения продукта и контроля качества
+## Changes made during the audit
 
-| Место | Что обнаружено | Что считать готовым |
-|---:|---|---|
-| U03 | `tests/ui/check-content.js:25–51` признаёт SVG успешным по наличию элемента и известным сообщениям движка. Обрезанные D051 и D091 раньше проходили. | После монтирования контролировать границы подписей с допуском 1 CSS px. Для D028, D032, D051, D077, D079, D091 сверять также ожидаемые слова. Для сложной геометрии сохранять снимки. |
-| U04 | `tests/ui/check-content.js:50–56` записывает ошибки KaTeX и состояние изображений, не включает их в passed. | Задать ожидаемые ошибки отдельно для негативных примеров. Проверить, что отсутствие обязательной картинки и ошибка валидной формулы останавливают прогон. |
-| U05 | `scripts/test-macos-system.py:74–100`. В `--resume` не входят файлы конфигурации ожидаемых ошибок и представительных контролов. Сохраняются результаты и для документов вне нового фильтра. | Рассчитывать отпечаток итогового JS для каждого документа и учитывать выбранный список. Изменение одного ожидания должно перезапускать нужную проверку. |
-| U06 | `src/core/src/template.rs:27–46`. При ошибке загрузки запрошенного движка ветка `if let Ok` просто пропускает тег. | Сделать неполный автономный экспорт диагностируемым. Проверять отказ при отсутствии обязательного ресурса в копии .app, при этом простой текст должен экспортироваться без движков. |
-| U07 | `scripts/release-assets.py:87–94`. Перед публикацией проверяются только наличие и размер загруженных файлов. На сайте дополнительно проверяется digest алиасов. | Сравнить возвращённый GitHub digest с локальным манифестом и проверить полный набор файлов. На несовпадении при одинаковой длине релиз должен остаться черновиком. |
-| U08 | `.github/workflows/ci.yml:37,48,154,171`. Стабильная ветка Rust и `cargo install cargo-llvm-cov` могут измениться между двумя прогонами одного коммита. | Сохранять версии rustc, Swift, SDK, WebView2, WiX и пакетов в артефакте CI. Зафиксировать проверенный выпуск для release-сборки и регулярно проверять новый stable отдельно. |
-| U09 | `scripts/update-renderer-assets.py:11–20`, `scripts/runtime-assets/package.json`. Обычный вызов npm из PATH не обязан учитывать packageManager. | В CI сверять Node и npm перед пересборкой. Публиковать diff манифеста после чистой установки и объяснять любое изменение сжатого файла. |
-| U10 | `src/windows/src/main.rs:612–626`. Ошибки watch/unwatch отбрасываются. Пользователь может считать, что автообновление работает. | Показать ненавязчивое состояние при недоступности слежения. Проверить переподключение при замене каталога и ручную перезагрузку. |
-| U11 | `src/windows/src/main.rs:579–589`. Ошибка передачи обновления в WebView не доводится до логики восстановления, история может уйти вперёд. | Подтверждать применение конкретного поколения, логировать отказ без содержимого документа. Тестировать отказ JS и повторную отправку только текущего файла. |
-| U12 | `src/macos/Diagrams/DiagramRenderingService.swift:27–33` и `src/windows/src/diagram_worker.rs:38–47`. Единая ошибка скрывает различие между неверным запросом, занятостью и превышением размера. | Различать причины и разрешить повтор при занятости. Сохранить исходник диаграммы и проверить сообщения на границе одного миллиона байтов. |
-| U01 | `src/core/src/pipeline.rs:139–169`. Корректная YAML-последовательность tags приводит к потере распознавания всего заголовка, включая простой dialect. Пример записан в observations. | Документировать поддерживаемое подмножество или отдельно извлекать скалярные ключи, сохраняя неизвестные поля. Проверить комментарии и многострочные значения. |
-| U02 | `pipeline.rs:614–686`. Вставка CriticMarkup, содержащая обычную ссылку, сохраняет буквальные маркеры. Это ограничение вложенности. | Определить ожидаемое поведение и поддержать форматирование внутри добавления, сохраняя href и текст ссылки. |
-| U13 | Сайт, `scripts/build.py:265–284`. Высота карточки оценивается по ширине 340 px и строкам исходника. Порядок пары может перестать подходить на другой ширине. | На 360, 390, 768, 1024, 1280, 1440 и 1920 px измерять реальную разницу высот пары и горизонтальный скролл страницы в двух языках. Отдельно сверить переключение колонок и увеличение текста. |
-| U14 | Сайт, `scripts/check.py:56–68,219–224`. Проверяются размеры, разметка, хеши и количество карточек в ряду. Геометрия надписей внутри SVG остаётся вне этих проверок. | Проверять прямой URL, превью и модальное окно в обеих темах. Сохранять фактические границы, версию браузера и отдельно тестировать переход с сетки клавиатурой. |
-| U15 | Сайт, `mdvu/assets/site.js:49–64`. Резервный сценарий при отказе Clipboard API рассчитывает на существующий узел code и Selection. | Проверять каждую кнопку в защищённом контексте и с заблокированным буфером. Сравнить скопированную строку с исходным Markdown, включая ограды. При отсутствии цели выдавать доступное сообщение. |
-| U16 | `packaging/homebrew/mdvu.rb.template:2` содержит пример версии 0.4.0, который `scripts/package-release.sh:58–60` сейчас заменяет через sed. | Явный маркер версии и проверка готового cask против version.txt и архива. Само значение в шаблоне не доказывает ошибку публичного Homebrew-пакета. |
-| U17 | `scripts/build-windows.ps1:139` и `packaging/winget/stpork.mdvu.yaml.template` используют схему манифеста 1.6.0. Это версия формата. | Валидировать сгенерированный манифест в Windows CI и сверять URL с манифестом релиза. Повышать версию схемы при подтверждении совместимости клиента. |
-| U18 | `scripts/test-cli.py:98–159`. Четыре проверки атомарного экспорта, прав и блокировок доступны только на Windows. Кросс-компиляция их не запускает. | Перед публикацией проверить два режима установки MSI, обычный запуск с WebView2, экспорт, смену A → B → A, блокировку экрана, удаление приложения и повторную установку. Сохранять отчёт именно для проверенного коммита. |
+| ID | Change and evidence |
+| --- | --- |
+| F01 | Mermaid 12.4.1 and the external ZenUML extension gave two overlapping label pairs each in D005 and D013. Mermaid 13.0.0 bundled ZenUML, with ELK 13.0.0 loaders registered by the asset builder. Both examples passed after removing old registrations in worker and export paths. |
+| F02 | D051's host label exceeded the top by 8 CSS px. D091 extended 3.9 px left. D053 and D057 exceeded bounds by 1.1–1.2 px on narrow screens, without conclusive glyph loss. `assets/plantuml-adapter.mjs:1–27` accounted for negative coordinates and added two units for strokes and font overhang in regex, packetdiag, Salt and Gantt. The fix applied to cached and exported SVGs without reading DOM geometry. |
+| F03 | White regex labels had a light `#E8E8FF` background. Only the default paired fill and stroke changed in dark mode. D051 labels became visible without changing light colors or other formats. |
+| F04 | A five-million-byte minimum rejected smaller Mermaid builds. Tests switched to decompression, integrity, module versions, ZenUML and ELK loading. D116 added nested JSON. D092, D093 and D116 passed in native WebKit. |
+| F05 | Stale Clippy and LLVM Tools components were restored in the stable toolchain. Versions, builds and installed targets were checked again. |
 
-## Что изменено в ходе проверки
+D051 was the PlantUML regex diagram with scheme, host and path. D079 was the ABNF email example. The website used its own published SVGs and required separate checks.
 
-| ID | Исходное состояние | Результат и доказательство |
-|---|---|---|
-| F01 | Mermaid 12.4.1 с внешним ZenUML и старым графом npm. В Brave у D005 и D013 по две пары пересекающихся подписей. | Mermaid 13.0.0 использует встроенный ZenUML. В `scripts/update-renderer-assets.py` регистрируются отдельные загрузчики ELK 13.0.0. В нативном worker и экспорте снята старая регистрация. D005 и D013 прошли проверку пересечений. |
-| F02 | В PlantUML подпись host над D051 выходила за верхнюю границу на 8 CSS px, первая цифра D091 уходила влево примерно на 3,9 px. У D053 и D057 на узком экране рамки текста выходили на 1,1–1,2 px. | `assets/plantuml-adapter.mjs:1–27` учитывает отрицательные координаты текста и прямоугольников, добавляет по 2 единицы для штриха и выносных элементов шрифта в regex, packetdiag, salt и gantt. Исправление попадает в кэш и HTML, не требует чтения геометрии DOM. Для D053 и D057 подтверждён выход рамки, видимая потеря пикселей букв не доказана. |
-| F03 | В тёмной теме белые подписи regex находились на светлых прямоугольниках `#E8E8FF`. | Заменён только стандартный парный цвет заливки и штриха прямоугольников regex в тёмном режиме. В D051 видны host и остальной текст. Светлая палитра и остальные форматы сохраняются. |
-| F04 | Старые проверки требовали размер JavaScript Mermaid более 5 миллионов байтов. Более компактный рабочий движок не проходил. | Проверяются распаковка, целостность, версии модулей, ZenUML и загрузчик ELK. В `tests/fixtures/runtime/dependency-upgrades.md` добавлен D116 с вложенным JSON. D092, D093 и D116 проходят в нативном WebKit. |
-| F05 | Локальные инструменты Rust содержали остаточные файлы предыдущих компонентов Clippy и LLVM Tools. | Восстановлены компоненты стабильного toolchain, проведена повторная проверка версий, сборок и целевых платформ. Обновлены зависимости и документация в ветке разработки. |
+## Dependencies on December 26
 
-Список изменений относится к рабочим копиям. Цифровые ID взяты из исходников каталога. Изображение с подписями scheme, host, path соответствует D051 (PlantUML regex). В этом каталоге D079 — отдельный ABNF-пример с адресом электронной почты. SVG сайта подготовлены отдельно для опубликованной версии, проверки нового приложения не заменяют проверки опубликованных страниц.
+The [inventory](dependencies.csv) compared locked dependencies with stable, non-yanked Cargo versions, npm's latest tag, GitHub releases and installed tools. `current` meant a match on the audit date. `constrained` meant an older version remained somewhere in the graph. The direct and transitive windows-sys entries were recorded separately. For a new build, use the actual manifests and lockfiles.
 
-## Зависимости и инструменты
+| Component | Recorded state |
+| --- | --- |
+| Rust | 19 direct third-party dependencies including platform and development sections. All 19 were current. 24 lock entries changed, including notify 9.0.0 → 9.0.1, tokio 1.54.2 → 1.55.0 and cc 1.14.0 → 1.16.0. |
+| Cargo.lock | 315 external package/version pairs across 307 names. No yanked or missing entries. A further dry run suggested zero changes. |
+| Constraints | 44 names had earlier transitive versions. Examples included windows 0.62.2 through tao and webview2-com versus 0.101.0, and target-lexicon 0.13.5 pinned by cfg-expr 0.20.11 versus 0.13.6. Cross-platform dependencies were included. |
+| npm | 7 direct and 64 transitive entries, down from 176. The external ZenUML package and unused overrides were removed. The elkjs override selected 0.12.2 over layout-elk's 0.12.0. |
+| Engines | Mermaid and layout-elk 13.0.0, elkjs 0.12.2, KaTeX 0.19.2, esbuild 0.28.2, PlantUML Core 1.2026.10 and Viz.js 3.32.0. C4 2.14.0 and ArchiMate 3.2.2 were checksum-verified on rebuild. |
+| Dependency reports | At the time, the npm and OSV reports recorded zero matches before and after the updates. Coverage excluded the OS, drivers and system WebKit and WebView2. |
+| Rust tools | Rust and Cargo 1.99.1 → 1.101.0, rustup 1.29.1 → 1.29.4 and cargo-llvm-cov 0.9.1 → 0.9.4. Clippy 0.1.101, LLVM Tools, rustfmt and nine installed targets were checked. |
+| Build environment | Node.js 26.15.1, Python 3.14.11 and local npm 12.2.3. Homebrew supplied npm 11.21.3. Apple Swift 6.4.4, no external Swift packages and a macOS 13 deployment target. |
+| CI and packages | WiX 7.0.1, checkout v7.0.1, upload-artifact v7.0.2, download-artifact v8.0.2, rust-cache v2.9.3 and stable Rust. The website moved upload-pages-artifact from v5.0.0 to v5.0.1 and already used deploy-pages v5.0.1. |
 
-Срез от 26.12.2026. Сравнение сделано по [индексу crates.io](https://index.crates.io/config.json), реестру npm (метка latest), выпускам GitHub, rustup и установленным инструментам. Для Cargo использован максимальный стабильный, не отозванный релиз без предварительного суффикса. В [инвентаризации](dependencies.csv) `current` означает совпадение, `constrained` означает, что в графе остаётся хотя бы одна более ранняя версия. Для windows-sys отдельно показаны прямая и вложенные версии. Содержимое манифестов и lock-файлов остаётся первичным источником состава сборки.
-
-| Компонент | Состояние после проверки |
-|---|---|
-| Rust | 19 прямых сторонних зависимостей с учётом dev и разделов по платформам. Все 19 разрешены в актуальные стабильные версии. Обновлено 24 записи Cargo.lock, в том числе notify 9.0.0 → 9.0.1, tokio 1.54.2 → 1.55.0, cc 1.14.0 → 1.16.0. |
-| Cargo.lock | 315 внешних пар «пакет + версия», 307 имён. Отозванных и отсутствующих в индексе версий не найдено. Повторный `cargo update --dry-run --verbose` предлагает 0 изменений. |
-| Транзитивные ограничения | У 44 имён остаются более ранние вложенные версии. Например, tao и webview2-com используют windows 0.62.2 при наличии 0.101.0. cfg-expr 0.20.11 фиксирует target-lexicon 0.13.5 при наличии 0.13.6 в ветке system-deps. В lock-файл входят зависимости других ОС. Прямых подмен несовместимых API не делалось. |
-| Движки и сборка npm | 7 прямых и 64 вложенные позиции. Все 71 соответствуют latest. До обновления было 176. Убраны устаревшие внешние ZenUML и ненужные overrides. Версия elkjs 0.12.2 явно заменяет 0.12.0, запрашиваемую layout-elk. Проверен составной граф. |
-| Версии npm | [Mermaid 13.0.0](https://registry.npmjs.org/mermaid/13.0.0), [layout-elk 13.0.0](https://registry.npmjs.org/@mermaid-js/layout-elk/13.0.0), elkjs 0.12.2, [KaTeX 0.19.2](https://registry.npmjs.org/katex/0.19.2), esbuild 0.28.2, PlantUML Core 1.2026.10 и Viz.js 3.32.0. В комплекте PlantUML C4 2.14.0 и ArchiMate 3.2.2. Их контрольные суммы проверены при пересборке. |
-| Проверка известных проблем | До и после обновления `npm audit` вернул 0 известных уязвимостей. Запрос [OSV querybatch](https://api.osv.dev/v1/querybatch) по точным версиям 315 Rust-пакетов до и после обновления не вернул совпадений. В проверку не входят ОС, драйверы, системные WebKit/WebView2 и неизвестные базам проблемы. |
-| Rust toolchain | На машине обновлены Rust и Cargo 1.99.1 → 1.101.0, rustup 1.29.1 → 1.29.4, cargo-llvm-cov 0.9.1 → 0.9.4. Проверены Clippy 0.1.101, LLVM Tools, rustfmt и список из девяти установленных платформ. |
-| Node, npm, Python | Использованы Node.js 26.15.1 и Python 3.14.11. npm 12.2.3 установлен локально для сборки и указан в packageManager. Системная команда npm 11.21.3 принадлежит Homebrew. Для воспроизводимой сборки из чистого каталога проверена команда npx ниже. |
-| Swift | Apple Swift 6.4.4. В `Package.swift` нет внешних Swift-пакетов. Поддерживаемая версия macOS 13 сохранена. Системный SDK и версию языка Swift в проекте не меняли. |
-| CI и упаковка | WiX 7.0.1, actions/checkout v7.0.1, upload-artifact v7.0.2, download-artifact v8.0.2 и Swatinem/rust-cache v2.9.3 совпали с актуальными релизами. dtolnay/rust-toolchain использует stable. На сайте upload-pages-artifact обновлён с v5.0.0 на v5.0.1, deploy-pages v5.0.1 уже использовался. |
-
-Зафиксированные зависимости воспроизводят байты трёх .br и manifest.json при повторной сборке в отдельном каталоге. Библиотеки для рендеринга не скачиваются при чтении документа.
+A separate clean build reproduced all three Brotli files and the manifest byte for byte. The following commands document the historical environment. Rebuild assets only in a disposable checkout.
 
 ```sh
 npx --yes --package=npm@12.2.3 -c 'python3 scripts/update-renderer-assets.py'
@@ -173,72 +169,80 @@ cargo tree --locked --target x86_64-pc-windows-msvc --invert windows@0.62.2
 python3 scripts/update-unicode-case-folding.py --check
 ```
 
-## Размер
+## Package sizes
 
-Сравнивались заново собранная исходная версия из `git archive eb515e1` и рабочие изменения с тем же компилятором и профилем. Единица измерения — байт. У приложений суммируются обычные файлы без символических ссылок. Сравнение относится к локальным сборкам с подписью ad hoc. Размер Windows EXE относится к x86_64-pc-windows-gnu. Официальный MSI собирается другим набором инструментов.
+The baseline came from `git archive eb515e1`. Both sides used the same compiler and profile. Values count regular file bytes without symlinks. Mac apps were signed ad hoc. Windows used the GNU x64 build, not the MSVC installer.
 
-| Объект | 0.6.1 | После | Δ |
-|---|---:|---:|---:|
-| Mermaid до сжатия | 7 391 528 | 4 172 484 | −43,55% |
-| mermaid.br | 1 458 252 | 1 094 914 | −24,92% |
-| plantuml.br | 1 240 047 | 1 239 942 | −105 Б |
-| katex.br | 63 034 | 63 061 | +27 Б |
-| Все три .br | 2 761 333 | 2 397 917 | −13,16% |
-| Автономный HTML, один и тот же исходный каталог | 12 905 334 | 9 541 318 | −26,07% |
-| macOS arm64, make package со встроенными ресурсами | 4 866 630 | 4 488 919 | −7,76% |
-| macOS Universal, make universal с отдельными ресурсами | 7 115 477 | 6 751 923 | −5,11% |
-| ZIP Universal, ditto с параметрами из package-release.sh | 4 728 935 | 4 379 930 | −7,38% |
-| Windows x64 GNU, release EXE | 5 895 168 | 5 531 136 | −6,18% |
+| Artifact | 0.6.1 | Audit build | Change |
+| --- | ---: | ---: | ---: |
+| Mermaid before compression | 7 391 528 | 4 172 484 | −43.55% |
+| mermaid.br | 1 458 252 | 1 094 914 | −24.92% |
+| plantuml.br | 1 240 047 | 1 239 942 | −105 bytes |
+| katex.br | 63 034 | 63 061 | +27 bytes |
+| All three .br files | 2 761 333 | 2 397 917 | −13.16% |
+| Standalone HTML, same catalogue | 12 905 334 | 9 541 318 | −26.07% |
+| macOS arm64, embedded assets | 4 866 630 | 4 488 919 | −7.76% |
+| macOS Universal, separate assets | 7 115 477 | 6 751 923 | −5.11% |
+| Universal ZIP, ditto release flags | 4 728 935 | 4 379 930 | −7.38% |
+| Windows x64 GNU release EXE | 5 895 168 | 5 531 136 | −6.18% |
 
-Для сравнения HTML использовался исходный `test-diagrams.md` в обеих версиях и пустые каталоги кэша. При актуализированных подписях версий в той же фикстуре новая сборка выдаёт 9 541 305 байт.
+Both HTML exports used the original `test-diagrams.md` and an empty cache. With the updated version labels the audit build produced 9,541,305 bytes.
 
-## Скорость и разброс
+## Timing and variability
 
-На macOS 27.3.1 arm64 в Brave 159.1.101.68 открывались два локальных HTML из таблицы. В каждом цикле порядок A/B менялся. Для шести пар медиана интервала от вызова `__mdvuRenderDiagrams({all:true})` после готовности движков до разрешения обещания составила **2484 → 1884,75 мс (−24,12%)**. В каждом проходе получены 80 отрисованных фигур. Время подготовки страницы, уже начавшиеся задачи и последующая прокрутка для инспекции ограничивают применимость этой цифры. Она не характеризует запуск нативного приложения. Окно 1350 × 900, тёмная тема, исходящие HTTP(S)-запросы блокировались и считались. Обращений и ошибок страницы не было.
+Brave 159.1.101.68 on arm64 macOS 27.3.1 opened the two local exports in alternating order. In six pairs the median interval from `__mdvuRenderDiagrams({all:true})` after engine readiness to promise resolution changed from **2,484 to 1,884.75 ms (−24.12%)**. Each run rendered 80 figures in a dark 1350 × 900 viewport. The browser recorded no outgoing HTTP requests or page errors. Page preparation, work already underway and later inspection were outside the timed interval. These results do not measure native launch.
 
-| Цикл | A, мс | B, мс |
+| Pair | A, ms | B, ms |
 |---:|---:|---:|
-| 1 | 3583,0 | 2607,0 |
-| 2 | 3042,6 | 2209,9 |
-| 3 | 2495,0 | 1883,6 |
-| 4 | 2473,0 | 1885,9 |
-| 5 | 2399,8 | 1880,3 |
-| 6 | 2373,4 | 1853,1 |
+| 1 | 3583.0 | 2607.0 |
+| 2 | 3042.6 | 2209.9 |
+| 3 | 2495.0 | 1883.6 |
+| 4 | 2473.0 | 1885.9 |
+| 5 | 2399.8 | 1880.3 |
+| 6 | 2373.4 | 1853.1 |
 
-В `--benchmark` измеряется только прогретый Markdown-конвейер, чтение файла и фактическая отрисовка диаграмм не входят. Первичная серия по 8 парам с 7 итерациями на запуск, порядок чередовался. В скобках минимум и максимум медиан отдельных запусков в мс.
+The CLI benchmark measures the warm Markdown pipeline. It excludes file reads and actual diagram rendering. The first series used eight alternating pairs and seven iterations per launch. Parentheses show the range of run medians in milliseconds.
 
-| Документ | Байты | 0.6.1 | После |
+| Document | Bytes | 0.6.1 | Audit build |
 |---|---:|---:|---:|
-| test-light | 109 717 | 1,525 (1,36–3,17) | 1,355 (1,29–3,10) |
-| test-complete | 228 171 | 8,26 (6,48–11,99) | 7,42 (6,46–8,41) |
-| test-heavy | 1 653 057 | 15,395 (14,40–18,08) | 17,115 (14,62–22,10) |
-| 100 копий test-light | 10 971 700 | 193,965 (153,02–231,73) | 188,26 (127,76–242,40) |
-| test-heavy, отдельный повтор | 1 653 057 | 12,475 (12,16–12,84) | 12,435 (12,09–12,64) |
+| test-light | 109 717 | 1.525 (1.36–3.17) | 1.355 (1.29–3.10) |
+| test-complete | 228 171 | 8.26 (6.48–11.99) | 7.42 (6.46–8.41) |
+| test-heavy | 1 653 057 | 15.395 (14.40–18.08) | 17.115 (14.62–22.10) |
+| 100 copies of test-light | 10 971 700 | 193.965 (153.02–231.73) | 188.26 (127.76–242.40) |
+| test-heavy. isolated repeat | 1 653 057 | 12.475 (12.16–12.84) | 12.435 (12.09–12.64) |
 
-Замедление heavy в короткой серии не повторилось в 24 парах по 13 итераций. В одном предварительном замере одновременно с UI-тестами длинный файл показал 176,66 → 224,745 мс, при повторе без параллельной нагрузки 124,53 → 122,285 мс. Разброс заметно превышает разницу между версиями. Для вывода об общем ускорении парсера этих данных недостаточно.
+The initial Heavy slowdown did not recur in 24 pairs of 13 iterations. During concurrent UI tests a long file changed from 176.66 to 224.745 ms. Without that load it changed from 124.53 to 122.285 ms. Variability exceeded the differences between versions. The observations do not support a general parser speed claim.
 
-## Проверки и границы выводов
+## Verification and limits
 
-| Область | Результат |
-|---|---|
-| Общая библиотека | `cargo test --locked -p mdvu-core` — 28 модульных и 25 интеграционных тестов. `cargo fmt --all -- --check` и Clippy с `-D warnings` прошли. |
-| macOS | `make test` — 103 теста в 6 наборах. Проверены обычная сборка arm64 и Universal с ресурсами отдельно, подписи ad hoc, присутствие обеих архитектур в приложении и Rust-библиотеке, целостность ZIP. Приложение выполнялось на Apple Silicon. Запуск на физическом Intel не проверялся. |
-| CLI | `python3 scripts/test-cli.py` на каждом из двух вариантов Mac дал 19 успешных проверок из 23. Четыре пропуска относятся к Windows. CLI-наблюдения аудита повторены на исходной и итоговой версиях, 27 записей совпали после исключения чисел времени. |
-| WebKit | `scripts/test-macos-system.py --timer-only` — 41/41 документ, 652 записи в наборах checks. Проверка содержимого на arm64 и Universal — 80 каталоговых, 3 из dependency-upgrades, 2 из plantuml-stdlib. Статус rendered у всех 85. Проверки видимости до zoom, начальной ширины TOC и освобождения невидимых узлов прошли на heavy и каталоге. Таймерный прогон не проверяет физические кадры, блокировку экрана и полноэкранные переходы. |
-| JS и Python | 17 тестов Node, в том числе Windows Find, History и Links. 20 тестов Python. Обёртка Python сама запускает часть Node, поэтому суммы разных наборов нельзя выдавать за независимые тесты. Проверка Unicode 18.0.0 прошла. |
-| Windows | Clippy с `--all-targets --target x86_64-pc-windows-msvc` прошёл и проверил компиляцию тестового кода. Собран release EXE под GNU. Запуск EXE, WebView2, MSI, установка с правами и без прав администратора, обновление и удаление в чистой Windows в этом аудите не выполнялись. |
-| Сайт | `scripts/check.py`, 10 тестов `scripts/test_release.py` и `node scripts/check-theme.cjs` прошли. Проверялись локальные страницы, ссылки, метаданные, SVG и темы. Менялся только шаг Pages. Публичный сайт не переиздавался. |
-| GitHub Actions | В workflow приложения убран принудительный выбор Xcode 16 на macos-15. Указаны xcode-27 и Xcode 27.2 по [списку инструментов образа GitHub](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md), версия образа 20261216.0451.1. На этом образе 27.3 помечен Release Candidate. Для обоих хостов добавлен обязательный прогон dependency-upgrades. YAML обоих репозиториев и синтаксис Bash проверены локально. Новый hosted job и PowerShell не запускались. |
+| Area | Evidence on the audit date |
+| --- | --- |
+| Rust | 28 unit and 25 integration tests. Formatting and Clippy with warnings denied passed. |
+| macOS | 103 tests in six suites. Verified ad-hoc signatures, arm64 and Universal packaging, both architectures in the app and Rust library, and ZIP integrity. Execution was on Apple Silicon only. |
+| CLI | Both Mac variants passed 19 of 23 checks. Four were Windows-only. All 27 observations matched across the baseline and audit builds after excluding timings. |
+| WebKit | Timer mode covered 41/41 documents and 652 checks. All 80 catalogue, three dependency-upgrade and two PlantUML standard library examples rendered on arm64 and Universal builds. Heavy and catalogue tests checked mounting, initial TOC width and offscreen release. Physical frames, screen lock and full-screen transitions were outside the timer run. |
+| JavaScript and Python | 17 Node tests including Windows Find, History and Links, plus 20 Python tests. Python also invoked Node, so these counts overlap. Unicode 18.0.0 checks passed. |
+| Windows | MSVC-target Clippy compiled test code. A GNU release executable was built. No Windows execution, WebView2, MSI, install-scope, upgrade or uninstall checks ran in this audit. |
+| Website | Local `scripts/check.py`, ten release tests and the theme check passed. Only the Pages step changed. The live site was not republished. |
+| CI | The historical workflow moved from forced Xcode 16 on macos-15 to Xcode 27.2 on xcode-27. Runner image 20261216.0451.1 listed 27.3 as a release candidate. Both hosts gained dependency-upgrade checks. YAML and Bash were checked locally. Neither the new hosted job nor PowerShell ran. |
 
-**Что означает успешный набор негативных тестов.** В `tests/ui/expected-diagram-errors.json` предусмотрены 18 отказов рендера вне каталога. У `test-heavy.md` девять, включая нестандартный eventmodeling и gitGraph с именами веток без кавычек, у `test-complete.md` восемь, у проверки внешнего include один. Список ожидаемых отказов при миграции не расширялся. В матрице также зарегистрированы шесть ошибок математики. Четыре приходятся на err-002, err-003, err-006 и opt-002. Обе оставшиеся в test-complete проверены в Brave до и после обновления. Одна относится к полному LaTeX-документу с documentclass, вторая — B28 с ценами. Поэтому зелёный результат матрицы сам по себе не подтверждает корректность всех формул.
+### Interpreting a passing matrix
 
-**Проверка Brave.** [Сценарий инспекции](inspect-diagrams.js) применён к свежему HTML-экспорту обновлённого каталога на 390 × 900 и 1350 × 900 в светлой и тёмной темах. После прокрутки к каждой фигуре выдержано шесть кадров для монтирования SVG. Проверялись 80 уникальных ID, ненулевые размеры, существование текстовых подписей и их границы. Вынос более 1 CSS px и пересечение площадью более 22% меньшего прямоугольника при обеих сторонах пересечения больше 1 px помечались для ручной проверки. Все 320 наблюдений прошли. В этом экспорте у D028 найдено 12 текстовых элементов, D032 — 8, D051 — 14, D079 — 17. Элементов foreignObject не обнаружено. Скриншоты до и после исправления проверены выборочно, включая D051 и D091. Метод не определяет автоматически смысл подписи, пересечение линии и текста, форму глифа или качество контраста каждого цвета.
+The expected diagram errors comprised nine in Heavy, eight in Complete and one external include. Migration did not expand that allowlist. Six math errors remained. Four belonged to err-002, err-003, err-006 and opt-002. In Complete, Brave confirmed one full LaTeX document with `documentclass` and the B28 price case before and after the upgrade. A passing matrix did not establish that all formulas were correct.
 
-**Покрытие и предупреждения инструментов.** В отдельном прогоне 103 тестов Swift покрыто 2961 из 4617 исполняемых строк приложения (64,13%). В `tests/macos/AuditRegressionTests.swift:38,67` новый компилятор отметил два слабых указателя без явного присваивания после инициализации. При изменении проверок важно сохранить наблюдение за освобождением объектов. Повторное измерение Rust в отдельном каталоге дало 86,57% строк в ядре, в том числе 61,92% в ffi.rs. LLVM сообщил о несовпадающих данных 14 функций. Это ориентир до проверки профилей. Для локальных Command Line Tools линкер также сообщал о двух отсутствующих поисковых путях и о сборке тестового Testing.framework под macOS 14 при цели macOS 13. Совместимость с физической macOS 13 в этом прогоне не устанавливалась. Предупреждение SwiftPM об учёте новых файлов аудита снято добавлением docs в исключения. На чистом дереве до первого запуска Cargo возможно предупреждение о ещё не созданном каталоге target в exclude.
+[The SVG inspection](inspect-diagrams.js) used fresh exports at 390 × 900 and 1350 × 900 in both themes. After scrolling to a figure, the check waited six frames for mounting. It inspected 80 unique IDs, nonzero dimensions, label presence and bounds. An overhang above 1 CSS px or an intersection above 22% of the smaller rectangle with both dimensions above 1 px required review.
 
-### Повторение
+All 320 observations passed. D028, D032, D051 and D079 contained 12, 8, 14 and 17 text elements respectively. No foreignObject elements were present. Screenshots were sampled, including D051 and D091. Geometry alone cannot verify meaning, text crossing a line, glyph shape or contrast in every color.
 
-Из корня репозитория на macOS с установленными инструментами. Сборка для этой инструкции использует отдельный каталог, команда make package пересоздаёт только указанное приложение. Запись CLI-наблюдений сохраняет фактический вывод. Она не устанавливает ошибочный вывод как эталон.
+### Coverage and warnings
+
+The Swift run covered 2,961 of 4,617 executable lines (64.13%). The compiler warned about two weak references at `tests/macos/AuditRegressionTests.swift:38,67`. Preserve the deallocation checks. A separate Rust run gave 86.57% line coverage for the core and 61.92% for ffi.rs. LLVM reported mismatched data for 14 functions, so the numbers were provisional.
+
+The local linker reported two missing search paths and a macOS 14 Testing.framework against the macOS 13 target. No physical macOS 13 system was tested. Excluding docs removed a SwiftPM audit-file warning. A clean checkout could still warn about a missing target directory before the first Cargo run.
+
+### Reproduce the historical measurements
+
+Run from the application root on macOS with the corresponding revision and tools. The package target recreates the specified app in a temporary directory. The reproducer records actual output. Its observations are not golden expectations for later releases.
 
 ```sh
 set -eu
@@ -259,11 +263,11 @@ MDVU_BENCHMARK_RUNS=13 "$exe" --benchmark tests/fixtures/test-heavy.md
 printf '%s\n' "$out"
 ```
 
-Открыть catalogue.html в Brave, дождаться инициализации движков и выполнить inspect-diagrams.js в контексте страницы. Результат содержит count, unique, passed, flagged и rows. Для каждой комбинации темы и ширины начинать с новой загрузки. Кэш при создании HTML должен быть пуст, чтобы в проверке участвовал именно новый движок.
+Open the resulting catalogue in Brave, wait for the engines and run [inspect-diagrams.js](inspect-diagrams.js) in the page context. Check `count`, `unique`, `passed`, `flagged` and `rows`. Reload for each theme and width. Start with an empty export cache so that a previous SVG cannot hide a change.
 
-### Порядок исправлений
+### Original order of work
 
-1. Добавить тесты на сохранение текста и адресов по B01–B04 и B28. Изменять по одному этапу парсера. Проверить обычный HTML, автономный HTML и TOC.
-2. Исправить несогласованный выбор файла B21, затем обработку запоздавших событий B22 и завершения WebKit B23–B24. Проверить переключение, возврат, обновление файла, восстановление после блокировки и повторную отрисовку.
-3. Согласовать генерацию ссылок и ID между Rust, Swift и браузером. Автоматизировать проверки границ SVG, обязательных меток, формул и точного состава ожидаемых отказов.
-4. Замерить O01–O05 и P01–P06 на контрольных документах. Принимать только изменения с проверенным эффектом и сохранением результата. Выполнить нативную CI-матрицу обеих платформ перед релизом.
+1. Cover B01–B04 and B28 in regular HTML, standalone output and TOC. Change one parsing stage at a time.
+2. Align file choice in B21 and test delayed notifications and process termination in B22–B24. Exercise switching, history, file updates, unlock and redraw.
+3. Align links and IDs across Rust, Swift and the browser. Automate geometry, required labels, math and exact expected errors.
+4. Measure O01–O05 and P01–P06 on controlled inputs. Keep improvements only with output equivalence and repeatable results. Run both native CI matrices before release.

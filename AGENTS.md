@@ -1,6 +1,6 @@
 # Working on MDVu
 
-MDVu is a native Markdown reader with a shared Rust engine. Run commands from the repository root. Start with `git status --short --branch` and `git worktree list`. Keep any existing user changes. A normal clone contains all source, fixtures and offline engines. No Codex configuration, sibling checkout or npm install is required to build the app.
+MDVu is a native Markdown reader with a shared Rust engine. Run commands from the repository root. Start with `git status --short --branch` and `git worktree list`. Keep any existing user changes. A normal clone contains all source, fixtures and offline engines. No agent configuration, sibling checkout or npm install is required to build the app.
 
 ## First checks
 
@@ -26,13 +26,25 @@ The Python suite also runs the Node tests, checks generated reader policy and ve
 | File types and reader policy | Edit `scripts/reader-policy.json` or `assets/document-policy.html` and run `python3 scripts/generate-reader-policy.py`. Check associations on both platforms. |
 | Offline engines | Use [the renderer update procedure](ARCHITECTURE.md#updating-embedded-renderers). Keep the locks, manifest, adapters and `assets/*.br` together. |
 
+## Pick a reproduction before editing
+
+| Symptom | Compare | Regression to keep |
+| --- | --- | --- |
+| Incorrect heading or link | Rust `--toc` JSON, generated HTML IDs and the mounted sidebar | Multiline heading, duplicate slug, escaped fragment and a second file with the same basename |
+| Find skips a match | Search before and after the code block scrolls into view | Keep selection through highlighting, replace the query rapidly, then clear it |
+| Wrong diagram colors | Cold render, warm cache hit, theme toggle and standalone export | Same source and two resolved themes in a private cache directory |
+| File stops refreshing | In-place edit, replacement save and switch to another file before the delayed callback | Only the active document generation may redraw |
+| Wrong installer or identifier | Check `version.txt`, bundle metadata and Windows package templates | `com.st.mdvu` identifies the Mac app and the WinGet package. Do not infer publication from a generated manifest. |
+
+For a shared rendering change, reduce the example to a small fixture before running the native matrices. Retain the original failing input in a test. Keep screenshots and performance evidence tied to their renderer, SDK and revision.
+
 ## Shared contracts
 
 - Both hosts enter the Rust pipeline through `src/core/src/lib.rs`. Keep `parser::Headings` aligned with `headingTitle` and `headingSlug` in `assets/app.js`. Compare CLI `--toc` with the actual DOM for duplicate IDs, multiline headings, image labels and footnotes.
 - A pending figure belongs to the source, renderer and resolved theme used by `compute_diagram_cache_key`. Preserve them through lazy dispatch. Keep the system-theme fallback for standalone HTML. Use `DiagramCache` for validated, bounded SVG storage and isolate probes with `MDVU_CACHE_DIR`.
 - Find keeps text nodes even outside the marked window. Defer replacement of code with hits until Clear. Recheck virtual chunks held by a current mark on Next or Clear. Disconnect observers and cancel outstanding diagram jobs when replacing the article. Run `node --test tests/ui/*.test.cjs tests/ui/*.test.mjs` and the WebKit diagram tests.
 - Content audits inspect mounted SVGs. Also run `tests/ui/check-visible-diagrams.js` as the native audit script on Heavy and the catalogue to check real scroll-driven mounting and release. A cache hit alone proves neither.
-- Keep Cargo output paths and packaging inputs identical. macOS Make and universal targets consume the checkout's `target/`. The Windows shell driver passes its selected target directory to Cargo and reads the EXE there. Use the local release Mac for Developer ID signing, notarization and Store signing. CI produces test artifacts only. Run `./build.sh publish` for a read-only preview and keep signing credentials out of Actions.
+- Keep Cargo output paths and packaging inputs identical. macOS Make and universal targets consume the checkout's `target/`. The Windows shell driver passes its selected target directory to Cargo and reads the EXE there. Use the local release Mac for Developer ID signing, notarization and Store signing. CI produces test artifacts only. Only when asked to prepare a release, `./build.sh publish` previews six packages from successful CI for a clean `develop` SHA. It contacts GitHub. Keep signing credentials out of Actions. The live `--yes` path also promotes the approved revision to `main`, tags, publishes, updates the tap and website and advances the development version. It requires explicit release authorization.
 
 ## macOS
 
@@ -44,6 +56,8 @@ make app
 python3 scripts/test-cli.py dist/mdvu.app/Contents/MacOS/mdvu
 python3 scripts/test-macos-system.py --timer-only --fixture test-onescreen.md
 ```
+
+For the missing-engine CLI regression, use the local universal build from `./build.sh universal`. Its Rust library enables `bundle-assets`, and the matching package supplies external Brotli files. A plain `make app` embeds those assets and skips that case. Passing only `BUNDLE_ASSETS=1` to the packaging step creates a misleading test because the embedded copies still work. Use disposable builds for tests that deliberately remove resources. Leave signed release bundles intact. If a deliberately damaged copy of a signed app times out, record that separately from a normal export failure. First verify an unmodified export, then reproduce with a local ad-hoc build that loads external resources.
 
 Omit `--fixture` for the full matrix. For diagram changes also run `python3 scripts/test-macos-system.py --timer-only --fixture test-diagrams.md --audit-script tests/ui/check-content.js --output test-results/catalogue`. Timer mode checks behavior without screenshots or frame measurements. For `make visual-test` use Pillow and an unlocked desktop. Inspect differences before updating any reference, including native toolbar geometry across SDKs.
 
